@@ -25,7 +25,10 @@ cargo run --release
 ```sh
 rs-tic-tac-toe                                            # play against the CPU
 rs-tic-tac-toe replay examples/records/x-wins.tttrec      # replay a game record
+rs-tic-tac-toe graphics                                   # check terminal image support
 ```
+
+タイトル画面で `a` を押すと，About 画面（ルール，難易度，評価の読み方，操作，バージョン）を開きます．`--graphics auto|kitty|sixel|iterm2|off` で端末の画像表示方式を選べます（既定は `auto`）．詳しくは [遊び方](docs/gameplay.ja.md#端末での画像表示) を参照してください．
 
 ## ドキュメント
 

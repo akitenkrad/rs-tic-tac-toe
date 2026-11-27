@@ -16,11 +16,14 @@ rs-tic-tac-toe uses Rust edition 2024, [ratatui](https://ratatui.rs) for drawing
 
 | File | Role |
 |---|---|
-| `src/main.rs` | Command-line parsing, the event loop (33 ms tick) and `replay --print` |
+| `build.rs` | Embeds the short git commit hash of the build (`unknown` when git is not available) |
+| `src/main.rs` | Command-line parsing, terminal set-up and restoration (including deleting kitty images on exit), the event loop (33 ms tick), `replay --print` and the `graphics` subcommand |
 | `src/lib.rs` | Exposes the modules below as a library, so integration tests can use them |
 | `src/game.rs` | Board, rules, cell notation, and the memoised minimax solver (`solve`, `best_moves`). Independent of the UI |
 | `src/ai.rs` | CPU move selection (per-difficulty accuracy) and a small xorshift RNG |
 | `src/record.rs` | Reading and writing `.tttrec` records, and rebuilding the position after any number of moves |
+| `src/graphics.rs` | Choosing the terminal image protocol (`--graphics`, tmux / screen, terminal query, cell size in pixels) and the test image |
+| `src/build_info.rs` | The version string shown on the title and About screens |
 | `src/app.rs` | Screens, input, normal and replay modes, CPU "thinking", animations, session tally, confetti and rain |
 | `src/ui.rs` | Drawing |
 
@@ -41,4 +44,5 @@ Highlights:
 - `ai` tests check that the Perfect CPU never loses, as X or O, against every possible sequence of opponent moves, and that Perfect against Perfect always draws.
 - `record` tests cover both notations, every error kind with its line number, the `to_text` → `parse` round trip and every file in `examples/records/`.
 - `app` and `ui` tests drive replay forward, backward, to the start and to the end, check that saved games parse back, and render every screen at the minimum 80 × 24 size.
-- `tests/regression/` holds integration tests for boundary cases found while testing: parser edge cases and state transitions.
+- `tests/regression/` holds integration tests for boundary cases found while testing: parser edge cases and state transitions, and the image protocol decision.
+- `tests/regression/ui_baseline/` holds text dumps of the title, game, game-over and replay screens in both languages; a unit test in `src/ui.rs` checks that the screens still match them.

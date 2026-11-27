@@ -25,7 +25,10 @@ A terminal of at least 80 × 24 cells is required; true colour (24-bit) is recom
 ```sh
 rs-tic-tac-toe                                            # play against the CPU
 rs-tic-tac-toe replay examples/records/x-wins.tttrec      # replay a game record
+rs-tic-tac-toe graphics                                   # check terminal image support
 ```
+
+Press `a` on the title screen for the About screen (rules, difficulty levels, evaluation, controls and version). `--graphics auto|kitty|sixel|iterm2|off` selects the terminal image protocol (default `auto`); see [gameplay](docs/gameplay.md#terminal-images).
 
 ## Documentation
 

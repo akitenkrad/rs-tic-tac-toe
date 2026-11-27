@@ -114,9 +114,9 @@ With [VHS](https://github.com/charmbracelet/vhs), a tape file such as:
 Output ttt.gif
 Set Width 1300
 Set Height 650
-Type "rs-tic-tac-toe replay game.tttrec --interval 1200 --exit-on-end"
+Type "rs-tic-tac-toe replay game.tttrec --interval 1200 --exit-on-end --graphics off"
 Enter
 Sleep 15s
 ```
 
-`--exit-on-end` leaves the final board and result on screen for three seconds and then quits, so the recording ends cleanly. Use `--paused` instead if you want to step through the game by hand while recording.
+`--exit-on-end` leaves the final board and result on screen for three seconds and then quits, so the recording ends cleanly. With VHS, always add `--graphics off`: VHS is detected as a Sixel terminal, but images do not appear in its recordings. Use `--paused` instead if you want to step through the game by hand while recording.

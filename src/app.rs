@@ -7,6 +7,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::ai::{self, Difficulty, Rng};
 use crate::game::{Evaluation, Game, Mark, Outcome, Side, best_moves, solve};
+use crate::graphics::{GraphicsDetection, TerminalPixelSize, update_cell_pixels};
 use crate::i18n::{Lang, Msg};
 use crate::record::{Record, to_text};
 
@@ -20,6 +21,7 @@ pub const PLACEMENT_ANIM: Duration = Duration::from_millis(480);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Title,
+    About,
     Playing,
     GameOver,
 }
@@ -102,6 +104,7 @@ pub struct App {
     pub game_over_at: Option<Instant>,
     pub stats: Stats,
     pub should_quit: bool,
+    pub graphics: GraphicsDetection,
     record_dir: PathBuf,
     rng: Rng,
 }
@@ -143,6 +146,7 @@ impl App {
             game_over_at: None,
             stats: Stats::default(),
             should_quit: false,
+            graphics: GraphicsDetection::default(),
             record_dir: PathBuf::from("."),
             rng: Rng::seeded(),
         }
@@ -174,6 +178,14 @@ impl App {
 
     pub fn set_record_dir(&mut self, dir: impl Into<PathBuf>) {
         self.record_dir = dir.into();
+    }
+
+    pub fn set_graphics_detection(&mut self, detection: GraphicsDetection) {
+        self.graphics = detection;
+    }
+
+    pub fn update_graphics_cell_pixels(&mut self, size: TerminalPixelSize) {
+        self.graphics.cell_pixels = update_cell_pixels(self.graphics.cell_pixels, size);
     }
 
     pub fn replay(&self) -> Option<&ReplayState> {
@@ -212,7 +224,17 @@ impl App {
 
     pub fn on_key(&mut self, key: KeyEvent) {
         let ctrl_c = key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c');
-        if ctrl_c || key.code == KeyCode::Char('q') {
+        if ctrl_c {
+            self.should_quit = true;
+            return;
+        }
+        if self.screen == Screen::About {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Char('a') | KeyCode::Char('q')) {
+                self.screen = Screen::Title;
+            }
+            return;
+        }
+        if key.code == KeyCode::Char('q') {
             self.should_quit = true;
             return;
         }
@@ -226,6 +248,7 @@ impl App {
         }
         match self.screen {
             Screen::Title => self.on_title_key(key.code),
+            Screen::About => unreachable!("About input is handled before mode-specific input"),
             Screen::Playing => self.on_play_key(key.code),
             Screen::GameOver => match key.code {
                 KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Char('n') => self.start(),
@@ -242,6 +265,7 @@ impl App {
             KeyCode::Char('d') => self.difficulty = self.difficulty.next(),
             KeyCode::Char('f') => self.first = self.first.other(),
             KeyCode::Char('l') => self.lang = self.lang.toggle(),
+            KeyCode::Char('a') => self.screen = Screen::About,
             _ => {}
         }
     }

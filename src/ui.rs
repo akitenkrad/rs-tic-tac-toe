@@ -6,10 +6,11 @@ use ratatui::{
     layout::{Alignment, Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Clear, Paragraph},
+    widgets::{Block, BorderType, Clear, Paragraph, Wrap},
 };
 
 use crate::app::{App, Hint, Screen};
+use crate::build_info;
 use crate::game::{Evaluation, Mark, Outcome, Side, cell_name, solve};
 use crate::i18n::{Lang, Msg};
 
@@ -81,6 +82,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
     match app.screen {
         Screen::Title => draw_title(frame, app, area),
+        Screen::About => draw_about(frame, app, area),
         Screen::Playing | Screen::GameOver => draw_game(frame, app, area),
     }
     draw_particles(frame.buffer_mut(), app, area);
@@ -140,7 +142,13 @@ fn draw_title(frame: &mut Frame, app: &App, area: Rect) {
         row("d", Msg::Difficulty.text(app.lang), app.difficulty.label(app.lang)),
         row("f", Msg::First.text(app.lang), app.first.label(app.lang)),
         row("l", Msg::Language.text(app.lang), app.lang.label()),
-        row("q", Msg::Quit.text(app.lang), ""),
+        Line::from(vec![
+            Span::raw("  "),
+            key("q"),
+            Span::styled(format!("  {:<12}  ", Msg::Quit.text(app.lang)), fg(DIM)),
+            key("a"),
+            Span::styled(format!("  {}", Msg::About.text(app.lang)), fg(DIM)),
+        ]),
     ];
     frame.render_widget(
         Paragraph::new(lines).block(panel(Msg::Settings.text(app.lang)).padding(ratatui::widgets::Padding::vertical(1))),
@@ -152,6 +160,51 @@ fn draw_title(frame: &mut Frame, app: &App, area: Rect) {
             footer,
         );
     }
+    frame.render_widget(
+        Paragraph::new(Span::styled(build_info::short_version(), fg(DIM))).alignment(Alignment::Right),
+        Rect::new(area.x, area.bottom().saturating_sub(1), area.width.saturating_sub(1), 1),
+    );
+}
+
+fn draw_about(frame: &mut Frame, app: &App, area: Rect) {
+    let heading = |message: Msg| Line::styled(message.text(app.lang), fg(ACCENT).add_modifier(Modifier::BOLD));
+    let text = |message: Msg| Line::styled(format!("  {}", message.text(app.lang)), fg(TEXT));
+    let lines = vec![
+        text(Msg::AboutDescription),
+        Line::raw(""),
+        heading(Msg::AboutRules),
+        text(Msg::AboutRuleSteps),
+        text(Msg::AboutRuleDraw),
+        heading(Msg::AboutDifficulty),
+        text(Msg::AboutEasy),
+        text(Msg::AboutNormal),
+        text(Msg::AboutPerfect),
+        heading(Msg::AboutEvaluation),
+        text(Msg::AboutEvalWin),
+        text(Msg::AboutEvalLoss),
+        heading(Msg::AboutControls),
+        text(Msg::AboutControlMove),
+        text(Msg::AboutControlAssist),
+        text(Msg::AboutControlSession),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled(format!("{}: ", Msg::AboutVersion.text(app.lang)), fg(DIM)),
+            Span::styled(build_info::short_version(), fg(TEXT)),
+        ]),
+        Line::from(vec![
+            Span::styled(format!("{}: ", Msg::AboutRepository.text(app.lang)), fg(DIM)),
+            Span::styled(env!("CARGO_PKG_REPOSITORY"), fg(TEXT)),
+        ]),
+    ];
+    let block = panel(Msg::About.text(app.lang));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let [content, footer] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), content);
+    frame.render_widget(
+        Paragraph::new(Span::styled(Msg::AboutBack.text(app.lang), fg(ACCENT))).alignment(Alignment::Center),
+        footer,
+    );
 }
 
 fn draw_game(frame: &mut Frame, app: &App, area: Rect) {
@@ -784,19 +837,129 @@ mod tests {
         }
     }
 
+    fn baseline_screens(lang: Lang) -> [(&'static str, App); 4] {
+        let title = App::with_lang(lang);
+
+        let mut playing = App::with_lang(lang);
+        playing.start();
+        for cell in [0, 4, 1, 5] {
+            let side = playing.game.to_move;
+            let mark = playing.game.mark_for(side);
+            playing.game.apply(cell).unwrap();
+            playing.log.push((side, mark, cell));
+        }
+        playing.show_evaluation = true;
+
+        let game_over = completed_app(Side::Human, &[0, 3, 1, 4, 2], Msg::HumanWins.text(lang), lang);
+
+        let mut replay = App::new_replay(replay_record(true), Duration::from_millis(1_500), true, false, lang);
+        replay.on_key(KeyEvent::from(KeyCode::Right));
+        replay.on_key(KeyEvent::from(KeyCode::Right));
+
+        [("title", title), ("playing", playing), ("game_over", game_over), ("replay", replay)]
+    }
+
+    #[test]
+    fn about_fits_at_minimum_size_in_both_languages() {
+        for lang in [Lang::En, Lang::Ja] {
+            let mut app = App::with_lang(lang);
+            app.on_key(KeyEvent::from(KeyCode::Char('a')));
+            let screen = render(&app, MIN_WIDTH, MIN_HEIGHT);
+            for message in [
+                Msg::About,
+                Msg::AboutDescription,
+                Msg::AboutRules,
+                Msg::AboutRuleSteps,
+                Msg::AboutRuleDraw,
+                Msg::AboutDifficulty,
+                Msg::AboutEasy,
+                Msg::AboutNormal,
+                Msg::AboutPerfect,
+                Msg::AboutEvaluation,
+                Msg::AboutEvalWin,
+                Msg::AboutEvalLoss,
+                Msg::AboutControls,
+                Msg::AboutControlMove,
+                Msg::AboutControlAssist,
+                Msg::AboutControlSession,
+                Msg::AboutBack,
+            ] {
+                let expected = message.text(lang);
+                assert!(screen.contains(expected), "missing {expected:?}: {screen}");
+            }
+            assert!(screen.contains("https://github.com/akitenkrad/rs-tic-tac-toe"), "{screen}");
+            assert!(screen.contains(crate::build_info::short_version()), "{screen}");
+            assert_within_width(&screen, MIN_WIDTH);
+        }
+    }
+
+    #[test]
+    fn ui_text_dumps_match_pre_graphics_baseline() {
+        let expected = [
+            (
+                Lang::En,
+                [
+                    include_str!("../tests/regression/ui_baseline/en/title.txt"),
+                    include_str!("../tests/regression/ui_baseline/en/playing.txt"),
+                    include_str!("../tests/regression/ui_baseline/en/game_over.txt"),
+                    include_str!("../tests/regression/ui_baseline/en/replay.txt"),
+                ],
+            ),
+            (
+                Lang::Ja,
+                [
+                    include_str!("../tests/regression/ui_baseline/ja/title.txt"),
+                    include_str!("../tests/regression/ui_baseline/ja/playing.txt"),
+                    include_str!("../tests/regression/ui_baseline/ja/game_over.txt"),
+                    include_str!("../tests/regression/ui_baseline/ja/replay.txt"),
+                ],
+            ),
+        ];
+
+        for (lang, expected) in expected {
+            for ((name, app), expected) in baseline_screens(lang).into_iter().zip(expected) {
+                let actual = render(&app, MIN_WIDTH, MIN_HEIGHT);
+                if name != "title" {
+                    assert_eq!(actual, expected, "{lang:?} {name}");
+                    continue;
+                }
+
+                let actual_lines = actual.lines().collect::<Vec<_>>();
+                let expected_lines = expected.lines().collect::<Vec<_>>();
+                assert_eq!(actual_lines.len(), expected_lines.len(), "{lang:?} {name}");
+                for (line, (actual, expected)) in actual_lines.iter().zip(expected_lines).enumerate() {
+                    match line {
+                        16 => {
+                            let quit_end = expected.find(Msg::Quit.text(lang)).unwrap() + Msg::Quit.text(lang).len();
+                            assert_eq!(&actual[..quit_end], &expected[..quit_end], "{lang:?} title action prefix");
+                            assert!(actual.contains(Msg::About.text(lang)), "{lang:?} title lacks About: {actual}");
+                            let actual_border = Line::raw(&actual[..actual.rfind('│').unwrap()]).width();
+                            let expected_border = Line::raw(&expected[..expected.rfind('│').unwrap()]).width();
+                            assert_eq!(actual_border, expected_border, "{lang:?} title action border");
+                        }
+                        23 => {
+                            assert_eq!(expected.trim(), "", "{lang:?} baseline title bottom line");
+                            assert_eq!(actual.trim(), build_info::short_version(), "{lang:?} title version");
+                        }
+                        _ => assert_eq!(*actual, expected, "{lang:?} title line {line}"),
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn dump_screens() {
         for lang in [Lang::En, Lang::Ja] {
-            let mut app = App::with_lang(lang);
-            println!("{}", render(&app, MIN_WIDTH, MIN_HEIGHT));
-            app.start();
-            app.show_evaluation = true;
-            println!("{}", render(&app, MIN_WIDTH, MIN_HEIGHT));
-
-            let mut replay = App::new_replay(replay_record(true), Duration::from_millis(1_500), false, false, lang);
-            replay.on_key(KeyEvent::from(KeyCode::End));
-            println!("{}", render(&replay, MIN_WIDTH, MIN_HEIGHT));
+            for (name, app) in baseline_screens(lang) {
+                println!("=== {lang:?}/{name} ===");
+                println!("{}", render(&app, MIN_WIDTH, MIN_HEIGHT));
+            }
+            let mut about = App::with_lang(lang);
+            about.on_key(KeyEvent::from(KeyCode::Char('a')));
+            println!("=== {lang:?}/about ===");
+            println!("{}", render(&about, MIN_WIDTH, MIN_HEIGHT));
         }
     }
 

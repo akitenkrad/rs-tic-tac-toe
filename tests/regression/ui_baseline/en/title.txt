@@ -1,0 +1,24 @@
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                      ╔╦╗ ╦ ╔═╗   ╔╦╗ ╔═╗ ╔═╗   ╔╦╗ ╔═╗ ╔═╗                     
+                       ║  ║ ║      ║  ╠═╣ ║      ║  ║ ║ ║╣                      
+                       ╩  ╩ ╚═╝    ╩  ╩ ╩ ╚═╝    ╩  ╚═╝ ╚═╝                     
+                                                                                
+                                 rs-tic-tac-toe                                 
+                  Tic-tac-toe — perfect play and record replay                  
+             ╭Settings────────────────────────────────────────────╮             
+             │                                                    │             
+             │   Enter   Start game                               │             
+             │   d   Difficulty    Normal                         │             
+             │   f   First player  You                            │             
+             │   l   Language      English                        │             
+             │   q   Quit                                         │             
+             │                                                    │             
+             ╰────────────────────────────────────────────────────╯             
+                                                                                
+                          Press Enter / Space to start                          
+                                                                                
+                                                                                
+                                                                                

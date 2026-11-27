@@ -30,9 +30,12 @@ Run `rs-tic-tac-toe` (or `cargo run --release`) to open the title screen.
 | `f` | First player (plays X) | You / CPU |
 | `l` | Language | English / 日本語 |
 | `Enter` / `Space` | Start | |
+| `a` | About screen | Rules, difficulty levels, how to read the evaluation, controls, version and repository URL. `Esc`, `a` or `q` returns to the title |
 | `q` | Quit | |
 
 The CPU picks one of the best moves (see [strategy](strategy.md)) with a probability that depends on the difficulty — 20 % on Easy, 65 % on Normal — and otherwise plays a random empty cell. On Perfect it always plays a best move and never loses.
+
+The bottom-right corner of the title screen shows the version, e.g. `v0.1.0 (abc1234)` (the version and the short git commit hash of the build; only the version when the hash is not available).
 
 ## Controls during a game
 
@@ -61,6 +64,18 @@ Press `e` to label every empty cell with the result of playing there, assuming p
 ## Language
 
 The interface is in English by default. Switch to Japanese with `l` on the title screen, or start the game with `--lang ja` (this also works for `replay`).
+
+## Terminal images
+
+`--graphics` selects the terminal image protocol. It is also valid with `replay`.
+
+| Value | Meaning |
+|---|---|
+| `auto` (default) | Ask the terminal at start-up and use kitty, iTerm2 or Sixel, in that order, if supported. Inside tmux or GNU screen, or when standard input or output is not a terminal, or when the terminal does not answer within two seconds, images are not used |
+| `kitty`, `sixel`, `iterm2` | Use that protocol whatever the terminal reports, also inside tmux or GNU screen (the terminal is still asked for the size of one cell in pixels; images are not used when standard input or output is not a terminal, or when that size is unknown) |
+| `off` | Never use images |
+
+In this version every screen is still drawn with text whatever the mode; the detection result is kept for image drawing in later versions. `rs-tic-tac-toe graphics` prints the detected protocol, the size of one cell in pixels and, if images are not used, the reason, and shows a test image when images can be used. With kitty, images are deleted when the game exits (normally, on `Ctrl-C` or on a crash).
 
 ## Terminal requirements
 

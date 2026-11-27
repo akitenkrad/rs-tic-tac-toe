@@ -6,3 +6,6 @@ mod p0_parser_errors;
 
 #[path = "regression/p1_state_transitions.rs"]
 mod p1_state_transitions;
+
+#[path = "regression/graphics.rs"]
+mod graphics;
