@@ -170,6 +170,7 @@ pub enum Msg {
     EvalWin,
     EvalDraw,
     EvalLoss,
+    EvalLegendMoves,
     Hint,
     HighlightWinning,
     OnlyDraw,
@@ -230,7 +231,7 @@ pub enum Msg {
 }
 
 impl Msg {
-    pub const ALL: [Self; 86] = [
+    pub const ALL: [Self; 87] = [
         Self::TitleSubtitle,
         Self::StartGame,
         Self::Difficulty,
@@ -260,6 +261,7 @@ impl Msg {
         Self::EvalWin,
         Self::EvalDraw,
         Self::EvalLoss,
+        Self::EvalLegendMoves,
         Self::Hint,
         Self::HighlightWinning,
         Self::OnlyDraw,
@@ -379,6 +381,8 @@ impl Msg {
             (Self::EvalDraw, Lang::Ja) => "引分",
             (Self::EvalLoss, Lang::En) => "Loss",
             (Self::EvalLoss, Lang::Ja) => "負け",
+            (Self::EvalLegendMoves, Lang::En) => "n = moves incl. this one",
+            (Self::EvalLegendMoves, Lang::Ja) => "n＝この手を含む手数",
             (Self::Hint, Lang::En) => "Hint",
             (Self::Hint, Lang::Ja) => "ヒント",
             (Self::HighlightWinning, Lang::En) => "Highlighting winning moves",

@@ -25,7 +25,10 @@ rs-tic-tac-toe uses Rust edition 2024, [ratatui](https://ratatui.rs) for drawing
 | `src/graphics.rs` | Choosing the terminal image protocol (`--graphics`, tmux / screen, terminal query, cell size in pixels) and the test image |
 | `src/build_info.rs` | The version string shown on the title and About screens |
 | `src/app.rs` | Screens, input, normal and replay modes, CPU "thinking", animations, session tally, confetti and rain |
-| `src/ui.rs` | Drawing |
+| `src/ui/mod.rs` | Drawing with text (every screen, and the board when images are not used), and placing the board and logo images |
+| `src/ui/board_image.rs` | The board as one image with tiny-skia (cells, X and O, frames, placing animation, winning line, evaluation rings, cell numbers), a cache of per-cell part images, and a cache of images and image protocols keyed by the board state and the cell size in pixels |
+| `src/ui/title_image.rs` | The title logo as one image (`TIC TAC TOE` with rounded strokes and a glow) and its cache keyed by the cell size in pixels and the size in cells |
+| `src/ui/strokes.rs` | A small built-in stroke font (digits 0–9 and the letters of the logo as polylines and arcs in a unit square) |
 
 `App` runs in one of two modes: `Mode::Normal` (play against the CPU) and `Mode::Replay` (play back a `Record`). Replay mode reuses the same board drawing; stepping backwards rebuilds the position from the record instead of undoing moves.
 
@@ -34,6 +37,8 @@ rs-tic-tac-toe uses Rust edition 2024, [ratatui](https://ratatui.rs) for drawing
 ```sh
 cargo test                              # unit and integration tests
 cargo test -- --ignored --nocapture     # text dump of the screens and a full game against the CPU
+cargo test --release -- --ignored --nocapture board_image  # time to build one board image
+UI_IMAGE_PNG_DIR=/some/dir cargo test -- --ignored png_export  # write the board and logo images as PNG
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
@@ -45,4 +50,5 @@ Highlights:
 - `record` tests cover both notations, every error kind with its line number, the `to_text` → `parse` round trip and every file in `examples/records/`.
 - `app` and `ui` tests drive replay forward, backward, to the start and to the end, check that saved games parse back, and render every screen at the minimum 80 × 24 size.
 - `tests/regression/` holds integration tests for boundary cases found while testing: parser edge cases and state transitions, and the image protocol decision.
-- `tests/regression/ui_baseline/` holds text dumps of the title, game, game-over and replay screens in both languages; a unit test in `src/ui.rs` checks that the screens still match them.
+- `tests/regression/ui_baseline/` holds text dumps of the title, game, game-over and replay screens in both languages; a unit test in `src/ui/mod.rs` checks that the screens drawn without images still match them.
+- `ui::board_image` and `ui::title_image` tests read pixels of the images: mark colours near the cell centres, the winning line through the three centres, a different ring colour per evaluation, the image size (cells × cell pixels), animation progress and cache keys, and the O colour in the O of `TOE`. `ui` tests also check that the result panel never overlaps the board image at several terminal sizes.

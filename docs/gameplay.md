@@ -75,7 +75,13 @@ The interface is in English by default. Switch to Japanese with `l` on the title
 | `kitty`, `sixel`, `iterm2` | Use that protocol whatever the terminal reports, also inside tmux or GNU screen (the terminal is still asked for the size of one cell in pixels; images are not used when standard input or output is not a terminal, or when that size is unknown) |
 | `off` | Never use images |
 
-In this version every screen is still drawn with text whatever the mode; the detection result is kept for image drawing in later versions. `rs-tic-tac-toe graphics` prints the detected protocol, the size of one cell in pixels and, if images are not used, the reason, and shows a test image when images can be used. With kitty, images are deleted when the game exits (normally, on `Ctrl-C` or on a crash).
+When images can be used, the board is drawn as one image in the same 35 × 15 cells as the text board. Cells are rounded squares, X is two thick diagonal strokes and O a thick ring, both anti-aliased. The selected cell has a blue frame, hinted cells a green frame, and the three cells of a winning line a flashing red frame; a thick red line is drawn through the centres of the winning cells. A placed mark grows into place (X one stroke after the other, O clockwise from twelve o'clock). Empty cells show their number, small and faint, in the top-left corner.
+
+The title logo is also drawn as one image, in the same 37 × 5 cells as the text logo, as a single row `TIC TAC TOE` with rounded strokes and a faint glow. The O has the colour of O on the board and the other letters alternate between the colour of X (T, C) and the accent colour (I, A, E). When images are not used, or the logo does not fit, the text logo is drawn as before.
+
+With the evaluation panel on (`e`), every empty cell gets a coloured ring: green for a win, purple for a draw and red for a loss, with the number of moves `n` inside (a draw has no number). A legend under the board reads `Win n / Draw / Loss n  n = moves incl. this one`; see [the evaluation panel](#the-evaluation-panel) for what the values mean. The rest of the screen (status, side panels, move log, help, the title screen apart from the logo, and the result) is still drawn with text, and the result panel stays in the right-hand column so that it never covers the board image. Without images the board is drawn with text as before and there is no legend.
+
+`rs-tic-tac-toe graphics` prints the detected protocol, the size of one cell in pixels and, if images are not used, the reason, and shows a test image when images can be used. With kitty, images are deleted when the game exits (normally, on `Ctrl-C` or on a crash).
 
 ## Terminal requirements
 
