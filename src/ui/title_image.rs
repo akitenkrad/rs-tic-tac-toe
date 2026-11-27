@@ -1,21 +1,19 @@
 //! タイトルロゴを 1 枚の画像に描き，端末の画像プロトコルで置く．
 //!
-//! «TIC TAC TOE» の 1 段を内蔵の線画フォント（[`super::strokes`]）で描く．
+//! «TIC TAC TOE» の 1 段を内蔵の線画フォント（[`term_graphics::strokes`]）で描く．
 //! 線の端は丸め，同じ色の太い半透明の線を下に重ねて外側に弱い光を出す．
 //! 画像の大きさは文字のロゴの領域（`draw_title` の `logo`．空行，ロゴの 3 行，空行の 5 行）
 //! と同じ [`LOGO_COLUMNS`] × [`LOGO_ROWS`] セルにぴったり合わせる．
 //! [`TitleImageCache`] は «1 セルの画素数＋セル数» を鍵に，画像と protocol を作り直さずに使い回す．
 
-use image::DynamicImage;
 use ratatui::layout::Size;
 use ratatui_image::protocol::Protocol;
-use ratatui_image::{Resize, picker::Picker};
+use term_graphics::image_cache::ImageCache;
+use term_graphics::strokes::{GlyphStroke, TextStyle, draw_glyph, glyph, glyph_aspect};
 use tiny_skia::{Color, Pixmap};
 
-use super::board_image::pixmap_to_image;
-use super::strokes::{GlyphStroke, TextStyle, draw_glyph, glyph, glyph_aspect};
 use super::{ACCENT, BG, O_COLOR, Rgb, X_COLOR};
-use crate::graphics::{CellPixels, GraphicsDetection, GraphicsMode};
+use crate::graphics::{CellPixels, GraphicsDetection};
 
 /// ロゴの幅（セル）．文字のロゴの行の幅．
 pub const LOGO_COLUMNS: u16 = 37;
@@ -202,14 +200,11 @@ pub struct TitleImageKey {
     pub rows: u16,
 }
 
-/// ロゴの画像と protocol のキャッシュ（盤面の `BoardImageCache` と同じ作り）．
+/// ロゴの画像と protocol のキャッシュ（[`ImageCache`] を 1 枚だけ持つ形で使う）．
 ///
 /// ロゴは状態を持たないので，鍵が変わらない限り 1 枚を使い回す．タイトル画面に戻っても作り直さない．
 pub struct TitleImageCache {
-    signature: Option<(GraphicsMode, CellPixels)>,
-    picker: Option<Picker>,
-    entry: Option<(TitleImageKey, Protocol)>,
-    builds: usize,
+    images: ImageCache<TitleImageKey>,
 }
 
 impl Default for TitleImageCache {
@@ -220,60 +215,39 @@ impl Default for TitleImageCache {
 
 impl TitleImageCache {
     pub fn new() -> Self {
-        Self {
-            signature: None,
-            picker: None,
-            entry: None,
-            builds: 0,
-        }
+        Self { images: ImageCache::new(1) }
     }
 
     /// これまでに画像と protocol を作った回数．
     pub fn build_count(&self) -> usize {
-        self.builds
+        self.images.build_count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entry.is_none()
+        self.images.is_empty()
     }
 
     pub fn clear(&mut self) {
-        self.signature = None;
-        self.picker = None;
-        self.entry = None;
+        self.images.clear();
     }
 
     /// ロゴの protocol を返す．同じ鍵の protocol があれば作り直さない．
     pub fn protocol(&mut self, detection: &GraphicsDetection, columns: u16, rows: u16) -> Option<&Protocol> {
-        let cell_pixels = detection.cell_pixels?;
-        if detection.mode == GraphicsMode::Off {
-            return None;
-        }
-        let signature = (detection.mode, cell_pixels);
-        if self.signature != Some(signature) {
-            self.entry = None;
-            self.picker = detection.picker();
-            self.signature = Some(signature);
-        }
-        let key = TitleImageKey { cell_pixels, columns, rows };
-        if self.entry.as_ref().map(|(cached, _)| *cached) != Some(key) {
-            let image = DynamicImage::ImageRgba8(pixmap_to_image(render_logo(cell_pixels, columns, rows)));
-            let protocol = self
-                .picker
-                .as_ref()?
-                .new_protocol(image, Size::new(columns, rows), Resize::Fit(None))
-                .ok()?;
-            self.builds += 1;
-            self.entry = Some((key, protocol));
-        }
-        self.entry.as_ref().map(|(_, protocol)| protocol)
+        self.images.protocol(
+            detection,
+            Size::new(columns, rows),
+            |cell_pixels| TitleImageKey { cell_pixels, columns, rows },
+            |cell_pixels| render_logo(cell_pixels, columns, rows),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graphics::GraphicsMode;
     use crate::graphics::GraphicsReason;
+    use term_graphics::image_cache::pixmap_to_image;
 
     const CELLS: [CellPixels; 4] = [
         CellPixels::new(9, 20),

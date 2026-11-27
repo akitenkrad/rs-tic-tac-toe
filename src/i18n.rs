@@ -2,6 +2,8 @@
 
 use std::fmt::Display;
 
+use crate::graphics::GraphicsReason;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Lang {
     #[default]
@@ -521,6 +523,29 @@ impl Msg {
             (Self::Blunder, Lang::Ja) => "悪手",
             (Self::Blunders, Lang::En) => "Blunders",
             (Self::Blunders, Lang::Ja) => "悪手の数",
+        }
+    }
+}
+
+/// 画像方式の判定理由（[`GraphicsReason`]）の英日の文言．
+///
+/// `GraphicsReason` は term-graphics の型で文言を持たないので，ゲーム側でこの trait を通して言葉にする．
+pub trait GraphicsReasonText {
+    fn text(self, lang: Lang) -> String;
+}
+
+impl GraphicsReasonText for GraphicsReason {
+    fn text(self, lang: Lang) -> String {
+        match self {
+            Self::Disabled => Msg::GraphicsDisabled.text(lang).to_owned(),
+            Self::NotTerminal => Msg::GraphicsNotTerminal.text(lang).to_owned(),
+            Self::MultiplexerAuto => Msg::GraphicsMultiplexerAuto.text(lang).to_owned(),
+            Self::Detected(mode) => format!("{} {mode}", Msg::GraphicsDetected.text(lang)),
+            Self::Explicit(mode) => format!("{mode} {}", Msg::GraphicsExplicit.text(lang)),
+            Self::ExplicitWithWindowSize => Msg::GraphicsExplicitWindowSize.text(lang).to_owned(),
+            Self::NoImageProtocol => Msg::GraphicsNoImageProtocol.text(lang).to_owned(),
+            Self::QueryUnavailable => Msg::GraphicsQueryUnavailable.text(lang).to_owned(),
+            Self::MissingCellSize(mode) => format!("{mode}: {}", Msg::GraphicsMissingCellSize.text(lang)),
         }
     }
 }

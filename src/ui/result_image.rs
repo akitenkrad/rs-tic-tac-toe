@@ -5,19 +5,16 @@
 //! どちらも大きさは «セル数 × 1 セルの画素数» にぴったり合わせる．
 //! [`ResultImageCache`] は «中身＋1 セルの画素数＋セル数» を鍵に，画像と protocol を作り直さずに使い回す．
 
-use std::collections::HashMap;
-
-use image::DynamicImage;
 use ratatui::layout::Size;
 use ratatui_image::protocol::Protocol;
-use ratatui_image::{Resize, picker::Picker};
+use term_graphics::image_cache::ImageCache;
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
 
-use super::board_image::{BoardScene, color, pixmap_to_image, render_board_scaled};
+use super::board_image::{BoardScene, color, render_board_scaled};
 use super::{BG, PURPLE, Rgb, mark_color};
 use crate::analysis::TrailPoint;
 use crate::game::{Evaluation, Mark};
-use crate::graphics::{CellPixels, GraphicsDetection, GraphicsMode};
+use crate::graphics::{CellPixels, GraphicsDetection};
 
 /// 縮図の幅と高さ（セル）．
 pub const MINI_COLUMNS: u16 = 11;
@@ -181,12 +178,9 @@ pub enum ResultImageKey {
     },
 }
 
-/// 結果画面の画像と protocol のキャッシュ（盤面の `BoardImageCache` と同じ作り）．
+/// 結果画面の画像と protocol のキャッシュ（[`ImageCache`] を縮図と帯で共有する）．
 pub struct ResultImageCache {
-    signature: Option<(GraphicsMode, CellPixels)>,
-    picker: Option<Picker>,
-    entries: HashMap<ResultImageKey, Protocol>,
-    builds: usize,
+    images: ImageCache<ResultImageKey>,
 }
 
 impl Default for ResultImageCache {
@@ -198,81 +192,47 @@ impl Default for ResultImageCache {
 impl ResultImageCache {
     pub fn new() -> Self {
         Self {
-            signature: None,
-            picker: None,
-            entries: HashMap::new(),
-            builds: 0,
+            images: ImageCache::new(CACHE_LIMIT),
         }
     }
 
     /// これまでに画像と protocol を作った回数．
     pub fn build_count(&self) -> usize {
-        self.builds
+        self.images.build_count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.images.is_empty()
     }
 
     pub fn clear(&mut self) {
-        self.signature = None;
-        self.picker = None;
-        self.entries.clear();
+        self.images.clear();
     }
 
     /// 最終盤面の縮図の protocol．
     pub fn mini_protocol(&mut self, detection: &GraphicsDetection, scene: &BoardScene, columns: u16, rows: u16) -> Option<&Protocol> {
-        let cell_pixels = self.prepare(detection)?;
+        let cell_pixels = self.images.prepare(detection)?.cell_pixels;
         let key = ResultImageKey::Mini {
             scene: *scene,
             cell_pixels,
             columns,
             rows,
         };
-        self.protocol(key, columns, rows, || render_board_scaled(scene, cell_pixels, columns, rows))
+        self.images
+            .get_or_build(key, Size::new(columns, rows), || render_board_scaled(scene, cell_pixels, columns, rows))
     }
 
     /// 評価の推移の帯の protocol．
     pub fn band_protocol(&mut self, detection: &GraphicsDetection, segments: &[BandSegment], columns: u16, rows: u16) -> Option<&Protocol> {
-        let cell_pixels = self.prepare(detection)?;
+        let cell_pixels = self.images.prepare(detection)?.cell_pixels;
         let key = ResultImageKey::Band {
             segments: segments.to_vec(),
             cell_pixels,
             columns,
             rows,
         };
-        self.protocol(key, columns, rows, || render_band(segments, cell_pixels, columns, rows))
-    }
-
-    fn prepare(&mut self, detection: &GraphicsDetection) -> Option<CellPixels> {
-        let cell_pixels = detection.cell_pixels?;
-        if detection.mode == GraphicsMode::Off {
-            return None;
-        }
-        let signature = (detection.mode, cell_pixels);
-        if self.signature != Some(signature) {
-            self.entries.clear();
-            self.picker = detection.picker();
-            self.signature = Some(signature);
-        }
-        Some(cell_pixels)
-    }
-
-    fn protocol(&mut self, key: ResultImageKey, columns: u16, rows: u16, render: impl FnOnce() -> Pixmap) -> Option<&Protocol> {
-        if !self.entries.contains_key(&key) {
-            if self.entries.len() >= CACHE_LIMIT {
-                self.entries.clear();
-            }
-            let image = DynamicImage::ImageRgba8(pixmap_to_image(render()));
-            let protocol = self
-                .picker
-                .as_ref()?
-                .new_protocol(image, Size::new(columns, rows), Resize::Fit(None))
-                .ok()?;
-            self.builds += 1;
-            self.entries.insert(key.clone(), protocol);
-        }
-        self.entries.get(&key)
+        self.images
+            .get_or_build(key, Size::new(columns, rows), || render_band(segments, cell_pixels, columns, rows))
     }
 }
 
@@ -281,8 +241,10 @@ mod tests {
     use super::*;
     use crate::analysis::evaluation_trail;
     use crate::game::{Game, Side};
+    use crate::graphics::GraphicsMode;
     use crate::ui::board_image::{BOARD_COLUMNS, BOARD_ROWS, CellGeometry};
     use crate::ui::{DANGER, O_COLOR, X_COLOR};
+    use term_graphics::image_cache::pixmap_to_image;
 
     const CELLS: [CellPixels; 4] = [
         CellPixels::new(9, 20),

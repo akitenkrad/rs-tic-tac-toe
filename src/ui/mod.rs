@@ -2,7 +2,6 @@
 
 pub mod board_image;
 pub mod result_image;
-pub mod strokes;
 pub mod title_image;
 
 use ratatui::{
@@ -14,7 +13,7 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
 };
 
-use ratatui_image::Image;
+use term_graphics::image_cache::{ImageRegions, place_image};
 
 use crate::analysis::{TrailPoint, blunder_counts};
 use crate::app::{App, Hint, Placement, Screen};
@@ -223,8 +222,7 @@ fn draw_title_image(frame: &mut Frame, app: &App, logo: Rect) -> Option<Rect> {
     let rect = title_logo_area(logo)?;
     let mut cache = app.title_images.borrow_mut();
     let protocol = cache.protocol(&app.graphics, rect.width, rect.height)?;
-    frame.render_widget(Image::new(protocol), rect);
-    Some(rect)
+    Some(place_image(frame.buffer_mut(), protocol, rect))
 }
 
 fn draw_about(frame: &mut Frame, app: &App, area: Rect) {
@@ -372,7 +370,7 @@ fn draw_board_image(frame: &mut Frame, app: &App, board: Rect) -> bool {
     let Some(protocol) = cache.protocol(&app.graphics, &scene) else {
         return false;
     };
-    frame.render_widget(Image::new(protocol), board);
+    place_image(frame.buffer_mut(), protocol, board);
     true
 }
 
@@ -596,15 +594,15 @@ fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
 
 /// 終局のパーティクルを描く．盤面の画像を置いた領域（`image_area`）には書かない．
 fn draw_particles(buffer: &mut Buffer, app: &App, area: Rect, image_area: Option<Rect>) {
+    let images = ImageRegions::from(image_area);
     for particle in &app.particles {
         if !(0.0..1.0).contains(&particle.x) || !(0.0..1.0).contains(&particle.y) {
             continue;
         }
         let x = area.x + (particle.x * f32::from(area.width)) as u16;
         let y = area.y + (particle.y * f32::from(area.height)) as u16;
-        let on_image = image_area.is_some_and(|image| image.contains(ratatui::layout::Position::new(x, y)));
-        if x < area.right() && y < area.bottom() && !on_image && buffer[(x, y)].symbol() == " " {
-            buffer[(x, y)].set_char(particle.glyph).set_fg(c(particle.color));
+        if x < area.right() && y < area.bottom() && buffer[(x, y)].symbol() == " " {
+            images.set_char(buffer, ratatui::layout::Position::new(x, y), particle.glyph, fg(particle.color));
         }
     }
 }
@@ -756,7 +754,7 @@ fn draw_result_mini(frame: &mut Frame, app: &App, rect: Rect) -> bool {
     let Some(protocol) = cache.mini_protocol(&app.graphics, &scene, rect.width, rect.height) else {
         return false;
     };
-    frame.render_widget(Image::new(protocol), rect);
+    place_image(frame.buffer_mut(), protocol, rect);
     true
 }
 
@@ -774,7 +772,7 @@ fn draw_result_band(frame: &mut Frame, app: &App, rect: Rect, segments: &[result
     let Some(protocol) = cache.band_protocol(&app.graphics, &segments[window.start..], image_rect.width, image_rect.height) else {
         return false;
     };
-    frame.render_widget(Image::new(protocol), image_rect);
+    place_image(frame.buffer_mut(), protocol, image_rect);
     if window.ellipsis {
         frame.render_widget(Paragraph::new(Span::styled("…", fg(DIM))), Rect::new(rect.x, rect.bottom() - 1, 1, 1));
     }

@@ -2,26 +2,20 @@ use std::fmt::Write as _;
 use std::io::{self, IsTerminal as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Once;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
-use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
-use ratatui::crossterm::cursor::{Hide, Show};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
-use ratatui::crossterm::execute;
-use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect, Size};
 use ratatui::widgets::Paragraph;
 use ratatui_image::{Image as TerminalImage, Resize};
 use rs_tic_tac_toe::app::App;
 use rs_tic_tac_toe::game::{Game, Mark, Outcome};
-use rs_tic_tac_toe::graphics::{self, GraphicsMode, GraphicsPreference, TerminalPixelSize};
-use rs_tic_tac_toe::i18n::{Lang, Msg};
+use rs_tic_tac_toe::graphics::{self, GraphicsPreference, TerminalPixelSize};
+use rs_tic_tac_toe::i18n::{GraphicsReasonText as _, Lang, Msg};
 use rs_tic_tac_toe::record::Record;
 use rs_tic_tac_toe::{record, ui};
+use term_graphics::terminal;
 
 const TICK: Duration = Duration::from_millis(33);
 const DEFAULT_REPLAY_INTERVAL_MS: u64 = 1_500;
@@ -189,171 +183,8 @@ fn mark_label(mark: Mark) -> &'static str {
     }
 }
 
-trait CleanupActions {
-    fn delete_kitty_images(&mut self) -> io::Result<()>;
-    fn leave_screen_and_show_cursor(&mut self) -> io::Result<()>;
-    fn disable_raw_mode(&mut self) -> io::Result<()>;
-
-    /// True when someone else (the panic hook) has already restored the terminal.
-    fn restored_elsewhere(&self) -> bool {
-        false
-    }
-
-    /// Called once the guard has restored the terminal itself.
-    fn mark_restored(&mut self) {}
-
-    /// Tells the panic hook whether kitty images must be deleted.
-    fn set_kitty_active(&mut self, _active: bool) {}
-}
-
-/// Set while the alternate screen is active and the panic hook still has to restore it.
-static TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
-/// Set while kitty images may be on the alternate screen.
-static KITTY_ACTIVE: AtomicBool = AtomicBool::new(false);
-
-/// Restores the terminal before the panic message is printed, in the same order as
-/// `TerminalGuard::restore` (delete kitty images on the alternate screen, leave it, leave raw mode).
-/// Without this, the default hook prints the message on the alternate screen and it is lost.
-fn install_panic_hook() {
-    static INSTALLED: Once = Once::new();
-    INSTALLED.call_once(|| {
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            // A panic in a worker thread does not end the TUI.
-            let on_main_thread = std::thread::current().name() == Some("main");
-            if on_main_thread && TERMINAL_ACTIVE.swap(false, Ordering::SeqCst) {
-                let mut cleanup = CrosstermCleanup;
-                if KITTY_ACTIVE.load(Ordering::SeqCst) {
-                    let _ = cleanup.delete_kitty_images();
-                }
-                let _ = cleanup.leave_screen_and_show_cursor();
-                let _ = CleanupActions::disable_raw_mode(&mut cleanup);
-            }
-            previous(info);
-        }));
-    });
-}
-
-struct CrosstermCleanup;
-
-impl CleanupActions for CrosstermCleanup {
-    fn restored_elsewhere(&self) -> bool {
-        !TERMINAL_ACTIVE.load(Ordering::SeqCst)
-    }
-
-    fn mark_restored(&mut self) {
-        TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
-    }
-
-    fn set_kitty_active(&mut self, active: bool) {
-        KITTY_ACTIVE.store(active, Ordering::SeqCst);
-    }
-
-    fn delete_kitty_images(&mut self) -> io::Result<()> {
-        let mut stdout = io::stdout();
-        stdout.write_all(b"\x1b_Ga=d,d=A\x1b\\")?;
-        stdout.flush()
-    }
-
-    fn leave_screen_and_show_cursor(&mut self) -> io::Result<()> {
-        execute!(io::stdout(), LeaveAlternateScreen, Show)
-    }
-
-    fn disable_raw_mode(&mut self) -> io::Result<()> {
-        disable_raw_mode()
-    }
-}
-
-struct TerminalGuard<C: CleanupActions> {
-    cleanup: C,
-    raw_active: bool,
-    screen_active: bool,
-    graphics_mode: GraphicsMode,
-    restored: bool,
-}
-
-impl<C: CleanupActions> TerminalGuard<C> {
-    fn new(cleanup: C, raw_active: bool) -> Self {
-        Self {
-            cleanup,
-            raw_active,
-            screen_active: false,
-            graphics_mode: GraphicsMode::Off,
-            restored: false,
-        }
-    }
-
-    #[cfg(test)]
-    fn for_test(cleanup: C, graphics_mode: GraphicsMode) -> Self {
-        Self {
-            cleanup,
-            raw_active: true,
-            screen_active: true,
-            graphics_mode,
-            restored: false,
-        }
-    }
-
-    fn set_graphics_mode(&mut self, graphics_mode: GraphicsMode) {
-        self.graphics_mode = graphics_mode;
-        self.cleanup.set_kitty_active(graphics_mode == GraphicsMode::Kitty);
-    }
-
-    fn restore(&mut self) -> io::Result<()> {
-        if self.restored {
-            return Ok(());
-        }
-        self.restored = true;
-        if self.screen_active && self.cleanup.restored_elsewhere() {
-            // The panic hook already ran the same steps; only raw mode may remain.
-            return if self.raw_active { self.cleanup.disable_raw_mode() } else { Ok(()) };
-        }
-        let mut first_error = None;
-        if self.screen_active
-            && self.graphics_mode == GraphicsMode::Kitty
-            && let Err(error) = self.cleanup.delete_kitty_images()
-        {
-            first_error = Some(error);
-        }
-        if self.screen_active {
-            remember_cleanup_error(&mut first_error, self.cleanup.leave_screen_and_show_cursor());
-        }
-        if self.raw_active {
-            remember_cleanup_error(&mut first_error, self.cleanup.disable_raw_mode());
-        }
-        self.cleanup.mark_restored();
-        first_error.map_or(Ok(()), Err)
-    }
-}
-
-impl<C: CleanupActions> Drop for TerminalGuard<C> {
-    fn drop(&mut self) {
-        let _ = self.restore();
-    }
-}
-
-fn remember_cleanup_error(first_error: &mut Option<io::Error>, result: io::Result<()>) {
-    if first_error.is_none()
-        && let Err(error) = result
-    {
-        *first_error = Some(error);
-    }
-}
-
-fn init_terminal() -> io::Result<(ratatui::DefaultTerminal, TerminalGuard<CrosstermCleanup>)> {
-    install_panic_hook();
-    enable_raw_mode()?;
-    let mut terminal_guard = TerminalGuard::new(CrosstermCleanup, true);
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, Hide)?;
-    terminal_guard.screen_active = true;
-    TERMINAL_ACTIVE.store(true, Ordering::SeqCst);
-    let terminal = Terminal::new(CrosstermBackend::new(stdout))?;
-    Ok((terminal, terminal_guard))
-}
-
 fn run_tui(mut app: App, preference: GraphicsPreference) -> io::Result<()> {
-    let (mut terminal, mut terminal_guard) = init_terminal()?;
+    let (mut terminal, mut terminal_guard) = terminal::init_terminal()?;
     // The query runs after raw mode starts and before the event loop reads input.
     let detected = graphics::detect_stdio(preference, None);
     terminal_guard.set_graphics_mode(detected.result.mode);
@@ -399,7 +230,7 @@ fn run_graphics_command(preference: GraphicsPreference, lang: Lang) -> io::Resul
         return Ok(());
     }
 
-    let (mut terminal, mut terminal_guard) = init_terminal()?;
+    let (mut terminal, mut terminal_guard) = terminal::init_terminal()?;
     // The query runs in raw mode before this command starts reading events.
     let detected = graphics::detect_stdio(preference, None);
     terminal_guard.set_graphics_mode(detected.result.mode);
@@ -491,6 +322,13 @@ mod tests {
         assert_eq!(cli.lang, Lang::En);
         assert_eq!(cli.graphics, GraphicsPreference::Auto);
         assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn graphics_help_lists_the_values_without_descriptions() {
+        use clap::CommandFactory;
+        let help = Cli::command().render_help().to_string();
+        assert!(help.contains("[possible values: auto, kitty, sixel, iterm2, off]"), "{help}");
     }
 
     #[test]
@@ -602,82 +440,5 @@ mod tests {
     #[test]
     fn record_dir_is_not_a_replay_option() {
         assert!(Cli::try_parse_from(["rs-tic-tac-toe", "replay", "game.tttrec", "--record-dir", "x"]).is_err());
-    }
-
-    #[derive(Clone)]
-    struct RecordingCleanup(std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>);
-
-    struct RestoredByHook(RecordingCleanup);
-
-    impl CleanupActions for RestoredByHook {
-        fn delete_kitty_images(&mut self) -> io::Result<()> {
-            self.0.delete_kitty_images()
-        }
-
-        fn leave_screen_and_show_cursor(&mut self) -> io::Result<()> {
-            self.0.leave_screen_and_show_cursor()
-        }
-
-        fn disable_raw_mode(&mut self) -> io::Result<()> {
-            self.0.disable_raw_mode()
-        }
-
-        fn restored_elsewhere(&self) -> bool {
-            true
-        }
-    }
-
-    #[test]
-    fn terminal_guard_does_not_delete_kitty_images_again_after_panic_hook() {
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let mut guard = TerminalGuard::for_test(RestoredByHook(RecordingCleanup(events.clone())), GraphicsMode::Kitty);
-        guard.restore().unwrap();
-        guard.restore().unwrap();
-        assert_eq!(*events.borrow(), ["raw-off"]);
-    }
-
-    impl CleanupActions for RecordingCleanup {
-        fn delete_kitty_images(&mut self) -> io::Result<()> {
-            self.0.borrow_mut().push("delete");
-            Ok(())
-        }
-
-        fn leave_screen_and_show_cursor(&mut self) -> io::Result<()> {
-            self.0.borrow_mut().push("leave");
-            Ok(())
-        }
-
-        fn disable_raw_mode(&mut self) -> io::Result<()> {
-            self.0.borrow_mut().push("raw-off");
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn terminal_guard_deletes_kitty_images_before_restoring_and_only_once() {
-        for (mode, expected) in [
-            (GraphicsMode::Kitty, vec!["delete", "leave", "raw-off"]),
-            (GraphicsMode::Sixel, vec!["leave", "raw-off"]),
-            (GraphicsMode::Iterm2, vec!["leave", "raw-off"]),
-            (GraphicsMode::Off, vec!["leave", "raw-off"]),
-        ] {
-            let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-            let mut guard = TerminalGuard::for_test(RecordingCleanup(events.clone()), mode);
-            guard.restore().unwrap();
-            guard.restore().unwrap();
-            assert_eq!(*events.borrow(), expected, "{mode:?}");
-        }
-    }
-
-    #[test]
-    fn terminal_guard_restores_during_panic_unwind() {
-        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let cleanup = RecordingCleanup(events.clone());
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = TerminalGuard::for_test(cleanup, GraphicsMode::Kitty);
-            panic!("test panic");
-        }));
-        assert!(result.is_err());
-        assert_eq!(*events.borrow(), ["delete", "leave", "raw-off"]);
     }
 }

@@ -5,17 +5,16 @@
 
 use std::collections::HashMap;
 
-use image::{DynamicImage, RgbaImage};
 use ratatui::layout::Size;
 use ratatui_image::protocol::Protocol;
-use ratatui_image::{Resize, picker::Picker};
+use term_graphics::image_cache::ImageCache;
+use term_graphics::strokes::{TextStyle, draw_text, draw_text_centered};
 use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
-use super::strokes::{TextStyle, draw_text, draw_text_centered};
 use super::{ACCENT, BG, CELL_BG, CELL_EDGE, DANGER, DIM, PURPLE, Rgb, X_COLOR, mark_color};
 use crate::app::{App, PLACEMENT_ANIM};
 use crate::game::{Evaluation, Game, Mark, Outcome, solve};
-use crate::graphics::{CellPixels, GraphicsDetection, GraphicsMode};
+use crate::graphics::{CellPixels, GraphicsDetection};
 
 /// 盤面の幅（セル）．
 pub const BOARD_COLUMNS: u16 = 35;
@@ -613,19 +612,13 @@ fn round_rect(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Option<Pa
     builder.finish()
 }
 
-/// Pixmap を `image` の RGBA 画像にする（背景を不透明に塗っているので，乗算済みの値がそのまま使える）．
-pub fn pixmap_to_image(pixmap: Pixmap) -> RgbaImage {
-    let (width, height) = (pixmap.width(), pixmap.height());
-    RgbaImage::from_raw(width, height, pixmap.take()).expect("pixmap buffer matches its dimensions")
-}
-
 /// 盤面の画像と protocol のキャッシュ．
+///
+/// 鍵ごとの protocol の使い回し（画像方式か 1 セルの画素数が変わったら捨てる）は
+/// [`ImageCache`] に任せ，ここでは部品画像（[`BoardRenderer`]）を一緒に持つ．
 pub struct BoardImageCache {
-    signature: Option<(GraphicsMode, CellPixels)>,
-    picker: Option<Picker>,
-    entries: HashMap<BoardImageKey, Protocol>,
+    images: ImageCache<BoardImageKey>,
     renderer: BoardRenderer,
-    builds: usize,
 }
 
 impl Default for BoardImageCache {
@@ -637,62 +630,41 @@ impl Default for BoardImageCache {
 impl BoardImageCache {
     pub fn new() -> Self {
         Self {
-            signature: None,
-            picker: None,
-            entries: HashMap::new(),
+            images: ImageCache::new(CACHE_LIMIT),
             renderer: BoardRenderer::new(),
-            builds: 0,
         }
     }
 
     /// これまでに画像と protocol を作った回数．
     pub fn build_count(&self) -> usize {
-        self.builds
+        self.images.build_count()
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.images.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.images.is_empty()
     }
 
     pub fn clear(&mut self) {
-        self.signature = None;
-        self.picker = None;
-        self.entries.clear();
+        self.images.clear();
         self.renderer.clear();
     }
 
     /// 盤面の protocol を返す．同じ鍵の protocol があれば作り直さない．
     pub fn protocol(&mut self, detection: &GraphicsDetection, scene: &BoardScene) -> Option<&Protocol> {
-        let cell_pixels = detection.cell_pixels?;
-        if detection.mode == GraphicsMode::Off {
-            return None;
-        }
-        let signature = (detection.mode, cell_pixels);
-        if self.signature != Some(signature) {
-            self.entries.clear();
+        let prepared = self.images.prepare(detection)?;
+        if prepared.reset {
             self.renderer.clear();
-            self.picker = detection.picker();
-            self.signature = Some(signature);
         }
-        let key = board_image_key(scene, cell_pixels);
-        if !self.entries.contains_key(&key) {
-            if self.entries.len() >= CACHE_LIMIT {
-                self.entries.clear();
-            }
-            let image = DynamicImage::ImageRgba8(pixmap_to_image(self.renderer.render(scene, cell_pixels)));
-            let protocol = self
-                .picker
-                .as_ref()?
-                .new_protocol(image, Size::new(BOARD_COLUMNS, BOARD_ROWS), Resize::Fit(None))
-                .ok()?;
-            self.builds += 1;
-            self.entries.insert(key, protocol);
-        }
-        self.entries.get(&key)
+        let cell_pixels = prepared.cell_pixels;
+        let renderer = &mut self.renderer;
+        self.images
+            .get_or_build(board_image_key(scene, cell_pixels), Size::new(BOARD_COLUMNS, BOARD_ROWS), || {
+                renderer.render(scene, cell_pixels)
+            })
     }
 }
 
@@ -703,6 +675,7 @@ mod tests {
     use crate::game::{Game, Side};
     use crate::i18n::Lang;
     use std::time::Instant;
+    use term_graphics::image_cache::pixmap_to_image;
 
     const CELL: CellPixels = CellPixels::new(9, 20);
 
