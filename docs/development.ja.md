@@ -20,12 +20,14 @@ rs-tic-tac-toe は Rust edition 2024 で，描画に [ratatui](https://ratatui.r
 | `src/main.rs` | コマンドラインの解析，端末の初期化と復元（終了時の kitty 画像の消去を含む），イベントループ（33 ms ごとの tick），`replay --print`，`graphics` サブコマンド |
 | `src/lib.rs` | 以下のモジュールをライブラリとして公開する（結合テストから使うため） |
 | `src/game.rs` | 盤，ルール，マスの表記，メモ化したミニマックス探索（`solve`，`best_moves`）．UI に依存しない |
+| `src/analysis.rs` | 結果画面の評価の推移の帯．各手を指した後の値を指定した側から見て並べる（`evaluation_trail`．手番の側から見た `position_value` の値を変換する）ことと，悪手の判定．UI に依存しない |
 | `src/ai.rs` | CPU の着手選択（難易度ごとの正答率）と小さな xorshift 乱数 |
 | `src/record.rs` | `.tttrec` 棋譜の読み書きと，任意の手数の局面の再構成 |
 | `src/graphics.rs` | 端末の画像表示方式の判定（`--graphics`，tmux / screen，端末への問い合わせ，1 セルの画素数）と試験画像 |
 | `src/build_info.rs` | タイトル画面と About 画面に出すバージョン文字列 |
-| `src/app.rs` | 画面遷移，入力，通常モードとリプレイモード，CPU の思考演出，アニメーション，セッション戦績，紙吹雪と雨 |
-| `src/ui/mod.rs` | 文字による描画（全画面と，画像を使わない場合の盤面）と，盤面とロゴの画像の配置 |
+| `src/app.rs` | 画面遷移，入力，通常モードとリプレイモード，CPU の思考演出，アニメーション，セッション戦績，紙吹雪と雨，結果画面の評価の推移の帯の値（終局時に一度だけ求める） |
+| `src/ui/mod.rs` | 文字による描画（全画面と，画像を使わない場合の盤面），盤面とロゴの画像の配置，結果の枠の配置（見出し，縮図とカード，帯，凡例，キー）と画像を使わない場合の受け皿 |
+| `src/ui/result_image.rs` | tiny-skia による結果画面の画像．最終盤面の縮図（`board_image.rs` の盤面の描き方を小さい大きさで使う．マス番号は描かない）と，悪手の三角つきの評価の推移の帯，長い帯の切り詰め方，画像と画像プロトコルのキャッシュ |
 | `src/ui/board_image.rs` | tiny-skia による盤面の画像（マス，X/O，枠，置くアニメーション，勝ちの線，評価の輪，マス番号），マスごとの部品画像のキャッシュ，盤面の状態と 1 セルの画素数を鍵にした画像と画像プロトコルのキャッシュ |
 | `src/ui/title_image.rs` | タイトルロゴの画像（線の端を丸め光を重ねた `TIC TAC TOE`）と，1 セルの画素数とセル数を鍵にしたそのキャッシュ |
 | `src/ui/strokes.rs` | 内蔵の線画フォント（数字 0〜9 とロゴの字を単位正方形の中の折れ線と円弧で定義） |
@@ -38,7 +40,7 @@ rs-tic-tac-toe は Rust edition 2024 で，描画に [ratatui](https://ratatui.r
 cargo test                              # unit and integration tests
 cargo test -- --ignored --nocapture     # text dump of the screens and a full game against the CPU
 cargo test --release -- --ignored --nocapture board_image  # time to build one board image
-UI_IMAGE_PNG_DIR=/some/dir cargo test -- --ignored png_export  # write the board and logo images as PNG
+UI_IMAGE_PNG_DIR=/some/dir cargo test -- --ignored png_export  # write the board, logo and result screen images as PNG
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
@@ -49,6 +51,6 @@ cargo fmt --check
 - `ai` のテストは，最強の CPU が X でも O でも，相手のあらゆる着手列に対して一度も負けないこと，最強同士が必ず引き分けになることを確かめます．
 - `record` のテストは，2 通りの表記，行番号付きの各エラー，`to_text` → `parse` の往復，`examples/records/` の全ファイルを確かめます．
 - `app` と `ui` のテストは，リプレイの前進・後退・先頭・末尾への移動，保存した対局を読み戻せることを確かめ，最小サイズ 80 × 24 で全画面を描画します．
-- `tests/regression/` には，テスト中に見つかった境界条件（パーサの端のケースと状態遷移）と，画像表示方式の判定の結合テストを置いています．
+- `tests/regression/` には，テスト中に見つかった境界条件（パーサの端のケースと状態遷移）と，画像表示方式の判定の結合テストを置いています．`result_trail.rs` は，全サンプル棋譜の評価の推移の帯が `position_value` を手ごとに呼んだ値と X・O どちらの側から見ても一致し，最後が実際の結果で，最善手どうしの引き分けに悪手が無く，`x-wins.tttrec` の悪手が O の `c1` の 1 つだけであること，勝ち → 引き分けの手は悪手で，勝ちの手数が延びただけの手は悪手でないことを確かめます．
 - `tests/regression/ui_baseline/` には，タイトル・対局中・終局・リプレイの画面のテキストダンプを両言語で置いています．`src/ui/mod.rs` の単体テストが，画像を使わずに描いた画面がこれと一致することを確かめます．
-- `ui::board_image` と `ui::title_image` のテストは画像の画素を読み，マスの中心付近の X/O の色，3 マスの中心を通る勝ちの線，評価ごとに違う輪の色，画像の大きさ（セル数 × 1 セルの画素数），アニメーションの進みとキャッシュ鍵，`TOE` の O の O の色を確かめます．`ui` のテストは，複数の端末の大きさで結果の枠が盤面の画像に重ならないことも確かめます．
+- `ui::board_image` と `ui::title_image` のテストは画像の画素を読み，マスの中心付近の X/O の色，3 マスの中心を通る勝ちの線，評価ごとに違う輪の色，画像の大きさ（セル数 × 1 セルの画素数），アニメーションの進みとキャッシュ鍵，`TOE` の O の O の色を確かめます．`ui::result_image` のテストは，縮図の勝ちの線の赤，帯の各区画の色とその上の悪手の三角，画像の大きさを確かめます．`ui` のテストは，複数の端末の大きさで結果の枠とその中の画像が盤面の画像に重ならないこと，80 × 24 で結果の枠の文言が両言語とも切れずに収まることも確かめます．

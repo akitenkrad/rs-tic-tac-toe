@@ -61,6 +61,20 @@ Press `e` to label every empty cell with the result of playing there, assuming p
 - **Draw** — best play from both sides leads to a draw.
 - **Loss n** — the opponent can force a win, ending the game after `n` moves.
 
+## The result screen
+
+When a game ends, the whole right-hand column becomes the result frame (the status, session score and move log panels are hidden until the next game). From top to bottom it shows:
+
+1. **Headline** — who won, or a draw, in the winner's colour. The frame border blinks.
+2. **Miniature and card** — on the left a miniature of the final board (11 × 5 cells) with the red winning line, without cell numbers or evaluations (images only); on the right a card with the number of moves, the session score (`W` wins, `L` losses, `D` draws) and the difficulty.
+3. **Evaluation strip** — one block per move, left to right, coloured by the theoretical value of the position after that move (perfect play from then on, the same values as [the evaluation panel](#the-evaluation-panel)), seen from your side: your colour means you could force a win, the CPU's colour that the CPU could, purple a draw. The last block is the actual result. A small triangle above a block marks a **blunder**: a move that made the value worse for the player who made it (from a win to a draw or a loss, or from a draw to a loss). A winning move that only makes the win take longer is not a blunder. The triangle has the colour of the player who blundered.
+4. **Legend and blunder count** — `■X win ■Draw ■O win ▲Blunder`, and the number of blunders by X and by O.
+5. **Keys** — `Enter` new game, `t` title.
+
+With images the strip is an image 30 cells wide and 2 rows high, with the triangles in the upper row. Without images the miniature is not shown, the card moves to the left, and the strip is one coloured `■` per move (`▲` for a blunder) on a single line.
+
+For example, if you play X, open in a corner (`a1`) and the CPU answers on an edge next to it (`a2`), the second block is already your colour with a triangle in the CPU's colour: that reply turned a draw into a forced win for you.
+
 ## Language
 
 The interface is in English by default. Switch to Japanese with `l` on the title screen, or start the game with `--lang ja` (this also works for `replay`).
@@ -79,7 +93,7 @@ When images can be used, the board is drawn as one image in the same 35 × 15 ce
 
 The title logo is also drawn as one image, in the same 37 × 5 cells as the text logo, as a single row `TIC TAC TOE` with rounded strokes and a faint glow. The O has the colour of O on the board and the other letters alternate between the colour of X (T, C) and the accent colour (I, A, E). When images are not used, or the logo does not fit, the text logo is drawn as before.
 
-With the evaluation panel on (`e`), every empty cell gets a coloured ring: green for a win, purple for a draw and red for a loss, with the number of moves `n` inside (a draw has no number). A legend under the board reads `Win n / Draw / Loss n  n = moves incl. this one`; see [the evaluation panel](#the-evaluation-panel) for what the values mean. The rest of the screen (status, side panels, move log, help, the title screen apart from the logo, and the result) is still drawn with text, and the result panel stays in the right-hand column so that it never covers the board image. Without images the board is drawn with text as before and there is no legend.
+With the evaluation panel on (`e`), every empty cell gets a coloured ring: green for a win, purple for a draw and red for a loss, with the number of moves `n` inside (a draw has no number). A legend under the board reads `Win n / Draw / Loss n  n = moves incl. this one`; see [the evaluation panel](#the-evaluation-panel) for what the values mean. On the result screen the miniature of the final board and the evaluation strip are also images (see [the result screen](#the-result-screen)). The rest of the screen (status, side panels, move log, help, the title screen apart from the logo, and the text of the result screen) is still drawn with text, and the result frame takes the right-hand column so that it never covers the board image. Without images the board is drawn with text as before and there is no legend.
 
 `rs-tic-tac-toe graphics` prints the detected protocol, the size of one cell in pixels and, if images are not used, the reason, and shows a test image when images can be used. With kitty, images are deleted when the game exits (normally, on `Ctrl-C` or on a crash).
 

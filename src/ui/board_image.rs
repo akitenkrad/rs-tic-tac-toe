@@ -14,7 +14,7 @@ use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pi
 use super::strokes::{TextStyle, draw_text, draw_text_centered};
 use super::{ACCENT, BG, CELL_BG, CELL_EDGE, DANGER, DIM, PURPLE, Rgb, X_COLOR, mark_color};
 use crate::app::{App, PLACEMENT_ANIM};
-use crate::game::{Evaluation, Mark, Outcome, solve};
+use crate::game::{Evaluation, Game, Mark, Outcome, solve};
 use crate::graphics::{CellPixels, GraphicsDetection, GraphicsMode};
 
 /// 盤面の幅（セル）．
@@ -69,6 +69,8 @@ pub enum CellContent {
     Empty { evaluation: Option<Evaluation> },
     /// 置かれているマーク．`step` は置くアニメーションの進み（量子化済み）．
     Mark { mark: Mark, step: u8 },
+    /// 番号も評価も描かない空きマス（結果画面の縮図）．
+    Blank,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -123,11 +125,31 @@ impl BoardScene {
         Self { cells, winning }
     }
 
+    /// 結果画面の縮図の状態: 最終盤面のマークと勝ちの線だけを持つ（選択枠・マス番号・評価は描かない）．
+    pub fn final_position(game: &Game) -> Self {
+        let winning = match game.outcome() {
+            Some(Outcome::Win { line, .. }) => Some(line),
+            _ => None,
+        };
+        let cells = std::array::from_fn(|cell| CellScene {
+            edge: if winning.is_some_and(|line| line.contains(&cell)) {
+                CellEdge::Winning
+            } else {
+                CellEdge::Normal
+            },
+            content: match game.board[cell] {
+                Some(mark) => CellContent::Mark { mark, step: PROGRESS_STEPS },
+                None => CellContent::Blank,
+            },
+        });
+        Self { cells, winning }
+    }
+
     /// アニメーションの途中か．
     pub fn animating(&self) -> bool {
         self.cells.iter().any(|cell| match cell.content {
             CellContent::Mark { step, .. } => step < PROGRESS_STEPS,
-            CellContent::Empty { .. } => false,
+            CellContent::Empty { .. } | CellContent::Blank => false,
         })
     }
 }
@@ -174,6 +196,17 @@ impl CellGeometry {
         let top = row * f32::from(CELL_ROWS) * ch;
         let width = f32::from(CELL_COLUMNS) * cw;
         let height = f32::from(CELL_ROWS) * ch;
+        Self::from_box(left, top, width, height)
+    }
+
+    /// 盤面全体を `scale` 倍して `(x, y)` に置いたときのマス（結果画面の縮図）．
+    pub fn scaled(cell: usize, cell_pixels: CellPixels, scale: f32, x: f32, y: f32) -> Self {
+        let full = Self::new(cell, cell_pixels);
+        Self::from_box(x + full.left * scale, y + full.top * scale, full.width * scale, full.height * scale)
+    }
+
+    /// マスの箱（画素）からマスを作る．
+    fn from_box(left: f32, top: f32, width: f32, height: f32) -> Self {
         let inset = (width.min(height) * 0.04).max(1.0);
         Self {
             left,
@@ -288,9 +321,30 @@ impl BoardRenderer {
             let geometry = CellGeometry::new(index, cell_pixels);
             blit(&mut pixmap, &self.tiles[&key], geometry.left as u32, geometry.top as u32);
         }
-        draw_winning_line(&mut pixmap, scene, cell_pixels);
+        draw_winning_line(&mut pixmap, scene, |cell| CellGeometry::new(cell, cell_pixels));
         pixmap
     }
+}
+
+/// 盤面全体を縮小して `columns` × `rows` セルの画像に描く（結果画面の縮図）．
+///
+/// 大きさは «セル数 × 1 セルの画素数» にぴったり合わせ，盤面は縦横比を保って中央に置く．
+/// 部品画像は使わず，[`render_board`] と同じ描き方（`draw_cell` と勝ちの線）をマスの大きさだけ変えて使う．
+pub fn render_board_scaled(scene: &BoardScene, cell_pixels: CellPixels, columns: u16, rows: u16) -> Pixmap {
+    let width = u32::from(columns) * u32::from(cell_pixels.width);
+    let height = u32::from(rows) * u32::from(cell_pixels.height);
+    let mut pixmap = Pixmap::new(width.max(1), height.max(1)).expect("nonzero scaled board dimensions");
+    pixmap.fill(color(BG, 255));
+    let (full_width, full_height) = board_pixel_size(cell_pixels);
+    let scale = (width as f32 / full_width.max(1) as f32).min(height as f32 / full_height.max(1) as f32);
+    let x = ((width as f32 - full_width as f32 * scale) / 2.0).floor();
+    let y = ((height as f32 - full_height as f32 * scale) / 2.0).floor();
+    let geometry = |cell: usize| CellGeometry::scaled(cell, cell_pixels, scale, x, y);
+    for (index, cell) in scene.cells.iter().enumerate() {
+        draw_cell(&mut pixmap, geometry(index), index, cell);
+    }
+    draw_winning_line(&mut pixmap, scene, geometry);
+    pixmap
 }
 
 /// マス 1 つの部品画像（マスの箱の大きさ）を描く．
@@ -322,10 +376,10 @@ fn blit(target: &mut Pixmap, tile: &Pixmap, x: u32, y: u32) {
     }
 }
 
-fn draw_winning_line(pixmap: &mut Pixmap, scene: &BoardScene, cell_pixels: CellPixels) {
+fn draw_winning_line(pixmap: &mut Pixmap, scene: &BoardScene, geometry: impl Fn(usize) -> CellGeometry) {
     if let Some(line) = scene.winning {
-        let first = CellGeometry::new(line[0], cell_pixels);
-        let last = CellGeometry::new(line[2], cell_pixels);
+        let first = geometry(line[0]);
+        let last = geometry(line[2]);
         let (x0, y0) = first.center();
         let (x1, y1) = last.center();
         let (dx, dy) = (x1 - x0, y1 - y0);
@@ -389,6 +443,7 @@ fn draw_cell(pixmap: &mut Pixmap, geometry: CellGeometry, index: usize, cell: &C
         CellContent::Mark { mark, step } => {
             draw_mark(pixmap, &geometry, mark, step_progress(step), mark_color(mark));
         }
+        CellContent::Blank => {}
         CellContent::Empty { evaluation } => {
             draw_cell_number(pixmap, &geometry, index);
             if let Some(evaluation) = evaluation {
@@ -468,7 +523,7 @@ fn draw_mark(pixmap: &mut Pixmap, geometry: &CellGeometry, mark: Mark, progress:
     }
 }
 
-fn color(rgb: Rgb, alpha: u8) -> Color {
+pub(super) fn color(rgb: Rgb, alpha: u8) -> Color {
     Color::from_rgba8(rgb.0, rgb.1, rgb.2, alpha)
 }
 

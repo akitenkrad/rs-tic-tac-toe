@@ -110,6 +110,22 @@ impl Lang {
         }
     }
 
+    /// 結果画面のカードに出す短いセッション戦績．
+    pub fn compact_stats(self, wins: u32, losses: u32, draws: u32) -> String {
+        match self {
+            Self::En => format!("W{wins} L{losses} D{draws}"),
+            Self::Ja => format!("{wins}勝 {losses}敗 {draws}分"),
+        }
+    }
+
+    /// 帯の凡例の «X 勝ち» のような短い表記．
+    pub fn side_wins_short(self, mark: &str) -> String {
+        match self {
+            Self::En => format!("{mark} win"),
+            Self::Ja => format!("{mark}勝ち"),
+        }
+    }
+
     pub fn evaluation(self, result: Msg, turns: u8) -> String {
         match self {
             Self::En => format!("{} {turns}", result.text(self)),
@@ -228,10 +244,12 @@ pub enum Msg {
     AboutVersion,
     AboutRepository,
     AboutBack,
+    Blunder,
+    Blunders,
 }
 
 impl Msg {
-    pub const ALL: [Self; 87] = [
+    pub const ALL: [Self; 89] = [
         Self::TitleSubtitle,
         Self::StartGame,
         Self::Difficulty,
@@ -319,6 +337,8 @@ impl Msg {
         Self::AboutVersion,
         Self::AboutRepository,
         Self::AboutBack,
+        Self::Blunder,
+        Self::Blunders,
     ];
 
     pub fn text(self, lang: Lang) -> &'static str {
@@ -497,6 +517,10 @@ impl Msg {
             (Self::AboutRepository, Lang::Ja) => "リポジトリ",
             (Self::AboutBack, Lang::En) => "Esc / a / q: Back to title",
             (Self::AboutBack, Lang::Ja) => "Esc / a / q: タイトルに戻る",
+            (Self::Blunder, Lang::En) => "Blunder",
+            (Self::Blunder, Lang::Ja) => "悪手",
+            (Self::Blunders, Lang::En) => "Blunders",
+            (Self::Blunders, Lang::Ja) => "悪手の数",
         }
     }
 }

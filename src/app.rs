@@ -7,11 +7,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::ai::{self, Difficulty, Rng};
+use crate::analysis::{TrailPoint, evaluation_trail};
 use crate::game::{Evaluation, Game, Mark, Outcome, Side, best_moves, solve};
 use crate::graphics::{GraphicsDetection, TerminalPixelSize, update_cell_pixels};
 use crate::i18n::{Lang, Msg};
 use crate::record::{Record, to_text};
 use crate::ui::board_image::BoardImageCache;
+use crate::ui::result_image::ResultImageCache;
 use crate::ui::title_image::TitleImageCache;
 
 /// CPU が考えているふりをする時間．
@@ -77,6 +79,16 @@ pub struct Stats {
     pub draws: u32,
 }
 
+/// 結果画面の評価の推移の帯の値．`history` と `perspective` が同じ間は求め直さない．
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResultTrail {
+    /// どの対局（着手列）の値か．
+    pub history: Vec<(Side, usize)>,
+    /// どちらの側から見た値か．
+    pub perspective: Mark,
+    pub points: Vec<TrailPoint>,
+}
+
 /// 紙吹雪や雨粒．座標は画面全体を `[0, 1]` に正規化する．
 pub struct Particle {
     pub x: f32,
@@ -112,6 +124,12 @@ pub struct App {
     pub board_images: RefCell<BoardImageCache>,
     /// タイトルロゴの画像と protocol のキャッシュ．画面を移っても捨てない（タイトル画面に戻るたびに作り直さない）．
     pub title_images: RefCell<TitleImageCache>,
+    /// 結果画面の画像（縮図と帯）と protocol のキャッシュ．
+    pub result_images: RefCell<ResultImageCache>,
+    /// 結果画面の帯の値（終局時か初めて描くときに一度だけ求める．毎フレームは求め直さない）．
+    result_trail: RefCell<Option<ResultTrail>>,
+    /// 帯の値を求めた回数（テスト用）．
+    trail_computations: std::cell::Cell<usize>,
     record_dir: PathBuf,
     rng: Rng,
 }
@@ -156,6 +174,9 @@ impl App {
             graphics: GraphicsDetection::default(),
             board_images: RefCell::new(BoardImageCache::new()),
             title_images: RefCell::new(TitleImageCache::new()),
+            result_images: RefCell::new(ResultImageCache::new()),
+            result_trail: RefCell::new(None),
+            trail_computations: std::cell::Cell::new(0),
             record_dir: PathBuf::from("."),
             rng: Rng::seeded(),
         }
@@ -193,13 +214,15 @@ impl App {
         self.graphics = detection;
         self.board_images.get_mut().clear();
         self.title_images.get_mut().clear();
+        self.result_images.get_mut().clear();
     }
 
     pub fn update_graphics_cell_pixels(&mut self, size: TerminalPixelSize) {
         self.graphics.cell_pixels = update_cell_pixels(self.graphics.cell_pixels, size);
-        // 端末の大きさか 1 セルの画素数が変わったので，盤面とロゴの画像を作り直す．
+        // 端末の大きさか 1 セルの画素数が変わったので，盤面・ロゴ・結果画面の画像を作り直す．
         self.board_images.get_mut().clear();
         self.title_images.get_mut().clear();
+        self.result_images.get_mut().clear();
     }
 
     pub fn replay(&self) -> Option<&ReplayState> {
@@ -234,6 +257,38 @@ impl App {
             && self.placement.is_none()
             && self.cpu.is_none()
             && self.game.outcome().is_none()
+    }
+
+    /// 結果画面の帯を見る側．通常の対局は人間の側，リプレイは X の側．
+    pub fn trail_perspective(&self) -> Mark {
+        match self.mode {
+            Mode::Normal => self.human_mark(),
+            Mode::Replay(_) => Mark::X,
+        }
+    }
+
+    /// 結果画面の評価の推移の帯．今の対局と見る側について一度だけ求め，以後は持っている値を返す．
+    pub fn result_trail(&self) -> ResultTrail {
+        let perspective = self.trail_perspective();
+        let mut cached = self.result_trail.borrow_mut();
+        let fresh = cached
+            .as_ref()
+            .is_some_and(|trail| trail.perspective == perspective && trail.history == self.game.history);
+        if !fresh {
+            self.trail_computations.set(self.trail_computations.get() + 1);
+            *cached = Some(ResultTrail {
+                history: self.game.history.clone(),
+                perspective,
+                points: evaluation_trail(&self.game.history, perspective),
+            });
+        }
+        cached.clone().expect("the trail was just computed")
+    }
+
+    /// 帯の値を求めた回数（テスト用）．
+    #[doc(hidden)]
+    pub fn trail_computation_count(&self) -> usize {
+        self.trail_computations.get()
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
@@ -435,6 +490,8 @@ impl App {
         };
         self.screen = Screen::GameOver;
         self.game_over_at = Some(Instant::now());
+        // 結果画面の帯の値を終局時に一度だけ求めておく．
+        self.result_trail();
         match outcome {
             Outcome::Win { side: Side::Human, .. } => {
                 self.stats.wins += 1;
@@ -572,6 +629,7 @@ impl App {
     fn finish_replay(&mut self) {
         self.screen = Screen::GameOver;
         self.game_over_at = Some(Instant::now());
+        self.result_trail();
         self.cpu = None;
         self.placement = None;
         self.message = match self.game.outcome() {

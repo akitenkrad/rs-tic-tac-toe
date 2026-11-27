@@ -1,6 +1,7 @@
 //! ターミナル画面の描画．
 
 pub mod board_image;
+pub mod result_image;
 pub mod strokes;
 pub mod title_image;
 
@@ -15,6 +16,7 @@ use ratatui::{
 
 use ratatui_image::Image;
 
+use crate::analysis::{TrailPoint, blunder_counts};
 use crate::app::{App, Hint, Placement, Screen};
 use crate::build_info;
 use crate::game::{Evaluation, Mark, Outcome, Side, cell_name, solve};
@@ -96,7 +98,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     };
     draw_particles(frame.buffer_mut(), app, area, image_area);
     if app.screen == Screen::GameOver {
-        // 結果の枠は右の列に置き，盤面（画像）とは重ならない（`result_area` のテストを参照）．
+        // 結果の枠は右の列全体に置き，盤面（画像）とは重ならない（`result_area` のテストを参照）．
         draw_result(frame, app, result_area(area));
     }
 }
@@ -108,11 +110,10 @@ fn game_areas(area: Rect) -> [Rect; 4] {
     [status, board, side, help]
 }
 
-/// 終局の結果の枠の領域（右の列の上）．
+/// 終局の結果の枠の領域（右の列全体）．
 fn result_area(area: Rect) -> Rect {
     let [_, _, side, _] = game_areas(area);
-    let [result, _] = Layout::vertical([Constraint::Length(9), Constraint::Fill(1)]).areas(side);
-    result
+    side
 }
 
 /// 盤面の列の中で，盤面（35×15 セル）を置く領域．
@@ -272,10 +273,8 @@ fn draw_game(frame: &mut Frame, app: &App, area: Rect) -> Option<Rect> {
     let [status, board, side, help] = game_areas(area);
     draw_status(frame, app, status);
     let image_area = draw_board(frame, app, board);
-    if app.screen == Screen::GameOver {
-        let [_, log] = Layout::vertical([Constraint::Length(9), Constraint::Fill(1)]).areas(side);
-        draw_move_log(frame, app, log);
-    } else {
+    // 終局中は右の列全体を結果の枠にする（`draw_result`）ので，Status・Session score・Move log は出さない．
+    if app.screen != Screen::GameOver {
         draw_side(frame, app, side);
     }
     draw_help(frame, app, help);
@@ -610,45 +609,208 @@ fn draw_particles(buffer: &mut Buffer, app: &App, area: Rect, image_area: Option
     }
 }
 
+/// 結果の枠の中の配置（`result_layout` を参照）．
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ResultLayout {
+    headline: Rect,
+    /// 最終盤面の縮図（画像のときだけ使う）．
+    mini: Rect,
+    /// 手数・戦績・難しさのカード（画像のとき．縮図の右）．
+    card: Rect,
+    /// 手数・戦績・難しさのカード（画像を使わないとき．縮図が無いので左に寄せる）．
+    text_card: Rect,
+    band: Rect,
+    legend: Rect,
+    blunders: Rect,
+    keys: Rect,
+}
+
+/// 結果の枠（`rect`）の中の配置．上から見出し，縮図とカード，帯（2 行），凡例，悪手の数，キー．
+/// 80×24 では右の列の高さは 17 行（枠の内側は 15 行）で，ちょうど収まる．
+fn result_layout(rect: Rect) -> ResultLayout {
+    let inner = Rect::new(rect.x + 1, rect.y + 1, rect.width.saturating_sub(2), rect.height.saturating_sub(2));
+    let row = |offset: u16, height: u16| {
+        let y = (inner.y + offset).min(inner.bottom());
+        Rect::new(inner.x, y, inner.width, height.min(inner.bottom().saturating_sub(y)))
+    };
+    let mini_row = row(2, result_image::MINI_ROWS);
+    // カードは縮図より 1 行高い（長い難しさの名前が折り返しても切れないように）．帯の上の空き行までを使う．
+    let card_row = row(2, result_image::MINI_ROWS + 1);
+    let mini = Rect::new(
+        mini_row.x + 1,
+        mini_row.y,
+        result_image::MINI_COLUMNS.min(mini_row.width.saturating_sub(1)),
+        mini_row.height,
+    );
+    let card_x = mini.right() + 2;
+    let card = Rect::new(card_x, card_row.y, inner.right().saturating_sub(card_x), card_row.height);
+    let text_card = Rect::new(inner.x + 1, card_row.y, inner.width.saturating_sub(1), card_row.height);
+    ResultLayout {
+        headline: row(0, 1),
+        mini,
+        card,
+        text_card,
+        band: row(8, result_image::BAND_ROWS),
+        legend: row(10, 1),
+        blunders: row(11, 1),
+        keys: row(13, 2),
+    }
+}
+
+/// 結果画面に画像を使うか．
+fn result_images_enabled(app: &App) -> bool {
+    app.graphics.mode != crate::graphics::GraphicsMode::Off && app.graphics.cell_pixels.is_some()
+}
+
 fn draw_result(frame: &mut Frame, app: &App, rect: Rect) {
-    let (headline, color) = match app.game.outcome() {
-        Some(Outcome::Win { side, .. }) => (app.message.clone(), mark_color(app.game.mark_for(side))),
-        Some(Outcome::Draw) => (app.message.clone(), PURPLE),
-        None => (app.message.clone(), ACCENT),
+    let color = match app.game.outcome() {
+        Some(Outcome::Win { side, .. }) => mark_color(app.game.mark_for(side)),
+        Some(Outcome::Draw) => PURPLE,
+        None => ACCENT,
     };
     let pulse = if (app.frame / 8).is_multiple_of(2) { color } else { shade(color, -70) };
-    let mut lines = vec![
-        Line::raw(""),
-        Line::styled(headline, fg(color).add_modifier(Modifier::BOLD)),
-        Line::raw(""),
-        Line::styled(app.lang.moves_count(app.game.history.len()), fg(TEXT)),
-        Line::raw(""),
-    ];
-    if app.replay().is_some() {
-        lines.push(Line::from(vec![
-            key("←"),
-            Span::styled(format!(" {}   ", Msg::Back.text(app.lang)), fg(DIM)),
-            key("q"),
-            Span::styled(format!(" {}", Msg::Quit.text(app.lang)), fg(DIM)),
-        ]));
-    } else {
-        lines.push(Line::from(vec![
-            key("Enter"),
-            Span::styled(format!(" {}   ", Msg::NewGame.text(app.lang)), fg(DIM)),
-            key("t"),
-            Span::styled(format!(" {}", Msg::Title.text(app.lang)), fg(DIM)),
-        ]));
-    }
     frame.render_widget(Clear, rect);
     frame.render_widget(
-        Paragraph::new(lines).alignment(Alignment::Center).block(
-            Block::bordered()
-                .border_type(BorderType::Double)
-                .border_style(fg(pulse))
-                .style(Style::new().bg(c(BG))),
-        ),
+        Block::bordered()
+            .border_type(BorderType::Double)
+            .border_style(fg(pulse))
+            .style(Style::new().bg(c(BG))),
         rect,
     );
+    let layout = result_layout(rect);
+    frame.render_widget(
+        Paragraph::new(Line::styled(app.message.clone(), fg(color).add_modifier(Modifier::BOLD))).alignment(Alignment::Center),
+        layout.headline,
+    );
+
+    let mini = draw_result_mini(frame, app, layout.mini);
+    let card = if mini { layout.card } else { layout.text_card };
+    frame.render_widget(Paragraph::new(result_card(app)).wrap(Wrap { trim: true }), card);
+
+    let trail = app.result_trail();
+    let segments = result_image::band_segments(&trail.points, trail.perspective);
+    if !draw_result_band(frame, app, layout.band, &segments) {
+        frame.render_widget(Paragraph::new(text_band(&trail.points, &segments, layout.band.width)), layout.band);
+    }
+    frame.render_widget(Paragraph::new(trail_legend(app.lang)).alignment(Alignment::Center), layout.legend);
+    let (x, o) = blunder_counts(&trail.points);
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(format!("{}  ", Msg::Blunders.text(app.lang)), fg(DIM)),
+            Span::styled(format!("X {x}"), fg(X_COLOR).add_modifier(Modifier::BOLD)),
+            Span::raw("  "),
+            Span::styled(format!("O {o}"), fg(O_COLOR).add_modifier(Modifier::BOLD)),
+        ]))
+        .alignment(Alignment::Center),
+        layout.blunders,
+    );
+
+    let [(first_key, first), (second_key, second)] = if app.replay().is_some() {
+        [("←", Msg::Back.text(app.lang)), ("q", Msg::Quit.text(app.lang))]
+    } else {
+        [("Enter", Msg::NewGame.text(app.lang)), ("t", Msg::Title.text(app.lang))]
+    };
+    let one_line = Line::from(vec![
+        key(first_key),
+        Span::styled(format!(" {first}   "), fg(DIM)),
+        key(second_key),
+        Span::styled(format!(" {second}"), fg(DIM)),
+    ]);
+    // 1 行に入りきらないとき（日本語の 80×24 など）は 2 行に分けて，文言を切らない．
+    let keys = if one_line.width() <= usize::from(layout.keys.width) {
+        vec![one_line]
+    } else {
+        vec![
+            Line::from(vec![key(first_key), Span::styled(format!(" {first}"), fg(DIM))]),
+            Line::from(vec![key(second_key), Span::styled(format!(" {second}"), fg(DIM))]),
+        ]
+    };
+    frame.render_widget(Paragraph::new(keys).alignment(Alignment::Center), layout.keys);
+}
+
+/// 結果のカード: 手数，セッション戦績と難しさ（通常の対局だけ）．
+fn result_card(app: &App) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::styled(
+        app.lang.moves_count(app.game.history.len()),
+        fg(TEXT).add_modifier(Modifier::BOLD),
+    )];
+    if app.replay().is_none() {
+        lines.push(Line::styled(Msg::SessionScore.text(app.lang), fg(DIM)));
+        lines.push(Line::styled(
+            app.lang.compact_stats(app.stats.wins, app.stats.losses, app.stats.draws),
+            fg(TEXT),
+        ));
+        lines.push(Line::styled(Msg::Difficulty.text(app.lang), fg(DIM)));
+        lines.push(Line::styled(app.difficulty.label(app.lang), fg(TEXT)));
+    }
+    lines
+}
+
+/// 最終盤面の縮図を画像で置く．画像を使えないときは何もせず `false` を返す（縮図は出さない）．
+fn draw_result_mini(frame: &mut Frame, app: &App, rect: Rect) -> bool {
+    if !result_images_enabled(app) || rect.width < result_image::MINI_COLUMNS || rect.height < result_image::MINI_ROWS {
+        return false;
+    }
+    let scene = board_image::BoardScene::final_position(&app.game);
+    let mut cache = app.result_images.borrow_mut();
+    let Some(protocol) = cache.mini_protocol(&app.graphics, &scene, rect.width, rect.height) else {
+        return false;
+    };
+    frame.render_widget(Image::new(protocol), rect);
+    true
+}
+
+/// 評価の推移の帯を画像で置く．画像を使えないときは何もせず `false` を返す（文字の帯で描く）．
+fn draw_result_band(frame: &mut Frame, app: &App, rect: Rect, segments: &[result_image::BandSegment]) -> bool {
+    let Some(cell_pixels) = app.graphics.cell_pixels else {
+        return false;
+    };
+    if !result_images_enabled(app) || rect.width < 2 || rect.height < result_image::BAND_ROWS || segments.is_empty() {
+        return false;
+    }
+    let window = result_image::band_window(segments.len(), rect.width, cell_pixels);
+    let image_rect = Rect::new(rect.right() - window.columns, rect.y, window.columns, result_image::BAND_ROWS);
+    let mut cache = app.result_images.borrow_mut();
+    let Some(protocol) = cache.band_protocol(&app.graphics, &segments[window.start..], image_rect.width, image_rect.height) else {
+        return false;
+    };
+    frame.render_widget(Image::new(protocol), image_rect);
+    if window.ellipsis {
+        frame.render_widget(Paragraph::new(Span::styled("…", fg(DIM))), Rect::new(rect.x, rect.bottom() - 1, 1, 1));
+    }
+    true
+}
+
+/// 画像を使わないときの帯: 1 手 1 字の色付き «■»（悪手は «▲»）．折り返さず，入りきらない分は前を省いて «…» を付ける．
+fn text_band(points: &[TrailPoint], segments: &[result_image::BandSegment], width: u16) -> Line<'static> {
+    let width = usize::from(width);
+    let (ellipsis, start) = if points.len() > width {
+        (true, points.len() - width.saturating_sub(1))
+    } else {
+        (false, 0)
+    };
+    let mut spans = Vec::with_capacity(points.len() - start + 1);
+    if ellipsis {
+        spans.push(Span::styled("…", fg(DIM)));
+    }
+    for (point, segment) in points[start..].iter().zip(&segments[start..]) {
+        spans.push(Span::styled(if point.blunder { "▲" } else { "■" }, fg(segment.color)));
+    }
+    Line::from(spans)
+}
+
+/// 帯の凡例（色は有利な側のマークの色．悪手は指した側の色の三角）．
+fn trail_legend(lang: Lang) -> Line<'static> {
+    Line::from(vec![
+        Span::styled("■", fg(X_COLOR)),
+        Span::styled(format!("{} ", lang.side_wins_short("X")), fg(DIM)),
+        Span::styled("■", fg(PURPLE)),
+        Span::styled(format!("{} ", Msg::EvalDraw.text(lang)), fg(DIM)),
+        Span::styled("■", fg(O_COLOR)),
+        Span::styled(format!("{} ", lang.side_wins_short("O")), fg(DIM)),
+        Span::styled("▲", fg(TEXT)),
+        Span::styled(Msg::Blunder.text(lang), fg(DIM)),
+    ])
 }
 
 fn mark_label(mark: Mark) -> &'static str {
@@ -972,6 +1134,20 @@ mod tests {
                 let result = result_area(area);
                 assert_eq!((board.width, board.height), (35, 15), "{width}x{height}");
                 assert!(!board.intersects(result), "{width}x{height}: board {board:?} result {result:?}");
+                // 結果の枠は右の列全体．中の画像（縮図と帯）も枠の内側にあり，盤面と重ならない．
+                let [_, _, side, _] = game_areas(area);
+                assert_eq!(result, side, "{width}x{height}");
+                let layout = result_layout(result);
+                let inner = Rect::new(result.x + 1, result.y + 1, result.width - 2, result.height - 2);
+                for (name, rect) in [("mini", layout.mini), ("band", layout.band)] {
+                    assert_eq!(inner.intersection(rect), rect, "{width}x{height}: {name} {rect:?} leaves the frame");
+                    assert!(!board.intersects(rect), "{width}x{height}: {name} {rect:?} overlaps the board");
+                }
+                assert_eq!((layout.mini.width, layout.mini.height), (11, 5), "{width}x{height}");
+                assert_eq!((layout.band.width, layout.band.height), (30, 2), "{width}x{height}");
+                assert!(!layout.mini.intersects(layout.card), "{width}x{height}");
+                assert!(!layout.band.intersects(layout.mini), "{width}x{height}");
+                assert!(!layout.band.intersects(layout.card), "{width}x{height}");
             }
         }
     }
@@ -1094,6 +1270,271 @@ mod tests {
             1,
             "the logo was rebuilt on returning to the title"
         );
+    }
+
+    fn record_app(name: &str, lang: Lang) -> App {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/records").join(name);
+        let record = crate::record::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut app = App::with_lang(lang);
+        app.first = record.first;
+        app.game = record.game_at(record.moves.len()).unwrap();
+        app.log = app
+            .game
+            .history
+            .iter()
+            .map(|&(side, cell)| (side, app.game.mark_for(side), cell))
+            .collect();
+        app.screen = Screen::GameOver;
+        app.message = match app.game.outcome() {
+            Some(Outcome::Win { side: Side::Human, .. }) => Msg::HumanWins.text(lang).into(),
+            Some(Outcome::Win { side: Side::Cpu, .. }) => Msg::CpuWins.text(lang).into(),
+            _ => Msg::Draw.text(lang).into(),
+        };
+        app
+    }
+
+    /// 結果の枠（右の列）の文字だけを取り出す．
+    fn result_text(app: &App) -> String {
+        let buffer = render_buffer(app, MIN_WIDTH, MIN_HEIGHT);
+        let result = result_area(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT));
+        let mut text = String::new();
+        for y in result.y..result.bottom() {
+            for x in result.x..result.right() {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    #[test]
+    fn minimum_size_result_frame_keeps_every_text_whole_in_both_languages() {
+        for lang in [Lang::En, Lang::Ja] {
+            for graphics in [false, true] {
+                for difficulty in [crate::ai::Difficulty::Easy, crate::ai::Difficulty::Normal, crate::ai::Difficulty::Perfect] {
+                    let mut normal = completed_app(Side::Human, &[0, 3, 1, 4, 2], Msg::HumanWins.text(lang), lang);
+                    normal.difficulty = difficulty;
+                    normal.stats = crate::app::Stats {
+                        wins: 12,
+                        losses: 10,
+                        draws: 11,
+                    };
+                    let mut replay = App::new_replay(replay_record(true), Duration::from_millis(1_500), true, false, lang);
+                    replay.on_key(KeyEvent::from(KeyCode::End));
+                    if graphics {
+                        graphics_on(&mut normal);
+                        graphics_on(&mut replay);
+                    }
+                    let stats = lang.compact_stats(12, 10, 11);
+                    let legend = trail_legend(lang).spans.iter().map(|span| span.content.to_string()).collect::<String>();
+                    let blunders = Msg::Blunders.text(lang);
+                    let moves = if lang == Lang::En { "Moves 5" } else { "手数 5" };
+                    for (app, expected) in [
+                        (
+                            &normal,
+                            vec![
+                                Msg::HumanWins.text(lang),
+                                Msg::SessionScore.text(lang),
+                                stats.as_str(),
+                                Msg::Difficulty.text(lang),
+                                difficulty.label(lang),
+                                legend.as_str(),
+                                blunders,
+                                Msg::NewGame.text(lang),
+                                Msg::Title.text(lang),
+                                moves,
+                            ],
+                        ),
+                        (
+                            &replay,
+                            vec![
+                                if lang == Lang::En { "Alice wins" } else { "Alice の勝ち" },
+                                legend.as_str(),
+                                blunders,
+                                Msg::Back.text(lang),
+                                Msg::Quit.text(lang),
+                                moves,
+                            ],
+                        ),
+                    ] {
+                        if !graphics {
+                            assert_within_width(&render(app, MIN_WIDTH, MIN_HEIGHT), MIN_WIDTH);
+                        }
+                        let text = result_text(app);
+                        // カードの文字は折り返すことがあるので，カードの領域だけを行をつないで読む．
+                        let buffer = render_buffer(app, MIN_WIDTH, MIN_HEIGHT);
+                        let layout = result_layout(result_area(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)));
+                        let card = if graphics { layout.card } else { layout.text_card };
+                        let card_text = (card.y..card.bottom())
+                            .flat_map(|y| (card.x..card.right()).map(move |x| (x, y)))
+                            .map(|(x, y)| buffer[(x, y)].symbol().to_string())
+                            .collect::<String>();
+                        let compact = format!("{}\n{}", text.replace(' ', ""), card_text.replace(' ', ""));
+                        for expected in expected {
+                            assert!(
+                                compact.contains(&expected.replace(' ', "")),
+                                "{lang:?} graphics={graphics} {difficulty:?}: missing {expected:?} in\n{text}"
+                            );
+                        }
+                        // 枠の右の縁が欠けていない（文字が枠を突き抜けていない）．
+                        for line in text.lines().skip(1).take(15) {
+                            assert!(line.ends_with('║'), "{lang:?} graphics={graphics}: broken frame line {line:?}");
+                        }
+                    }
+                    // セッション戦績と難しさはリプレイでは出さない．
+                    let replay_text = result_text(&replay);
+                    assert!(!replay_text.contains(Msg::SessionScore.text(lang)), "{replay_text}");
+                    assert!(!replay_text.contains(Msg::Difficulty.text(lang)), "{replay_text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn game_over_hides_status_score_and_move_log_and_replay_restores_them_on_step_back() {
+        for lang in [Lang::En, Lang::Ja] {
+            let normal = completed_app(Side::Human, &[0, 3, 1, 4, 2], Msg::HumanWins.text(lang), lang);
+            let screen = render(&normal, MIN_WIDTH, MIN_HEIGHT);
+            for absent in [Msg::Status.text(lang), Msg::MoveLog.text(lang)] {
+                assert!(!screen.contains(absent), "{lang:?}: unexpected {absent:?}: {screen}");
+            }
+
+            let mut replay = App::new_replay(replay_record(true), Duration::from_millis(1_500), true, false, lang);
+            replay.on_key(KeyEvent::from(KeyCode::End));
+            let screen = render(&replay, MIN_WIDTH, MIN_HEIGHT);
+            assert!(screen.contains('╔'), "{screen}");
+            assert!(!screen.contains(Msg::MoveLog.text(lang)), "{screen}");
+            replay.on_key(KeyEvent::from(KeyCode::Left));
+            let screen = render(&replay, MIN_WIDTH, MIN_HEIGHT);
+            assert!(!screen.contains('╔'), "{screen}");
+            assert!(screen.contains(Msg::MoveLog.text(lang)), "{screen}");
+        }
+    }
+
+    #[test]
+    fn text_band_colours_squares_by_value_and_marks_blunders() {
+        // X が 0 → 3 → 1 → 4 → 2 で勝つ．O の 3 は引き分けを負けにする悪手．
+        let app = completed_app(Side::Human, &[0, 3, 1, 4, 2], Msg::HumanWins.text(Lang::En), Lang::En);
+        let trail = app.result_trail();
+        assert_eq!(trail.perspective, Mark::X);
+        let buffer = render_buffer(&app, MIN_WIDTH, MIN_HEIGHT);
+        let layout = result_layout(result_area(Rect::new(0, 0, MIN_WIDTH, MIN_HEIGHT)));
+        let cells = (layout.band.x..layout.band.right())
+            .map(|x| &buffer[(x, layout.band.y)])
+            .filter(|cell| ["■", "▲"].contains(&cell.symbol()))
+            .collect::<Vec<_>>();
+        assert_eq!(cells.len(), trail.points.len());
+        for (cell, point) in cells.iter().zip(&trail.points) {
+            assert_eq!(cell.symbol(), if point.blunder { "▲" } else { "■" });
+            assert_eq!(cell.fg, c(result_image::trail_color(point.value, trail.perspective)));
+        }
+        assert_eq!(cells[1].symbol(), "▲");
+        assert_eq!(cells.last().unwrap().fg, c(X_COLOR), "the final position is X's win");
+    }
+
+    #[test]
+    fn band_is_seen_from_the_human_in_play_and_from_x_in_replays() {
+        // CPU が先手（X）で勝つ対局．人間（O）から見ると最後は負けなので，帯の最後は CPU（X）の色．
+        let loss = completed_app(Side::Cpu, &[0, 3, 1, 4, 2], Msg::CpuWins.text(Lang::En), Lang::En);
+        let trail = loss.result_trail();
+        assert_eq!(trail.perspective, Mark::O);
+        assert_eq!(trail.points.last().unwrap().value, Evaluation::Loss(0));
+        assert_eq!(result_image::trail_color(trail.points.last().unwrap().value, Mark::O), X_COLOR);
+
+        let mut replay = App::new_replay(replay_record(true), Duration::from_millis(1_500), true, false, Lang::En);
+        replay.on_key(KeyEvent::from(KeyCode::End));
+        let trail = replay.result_trail();
+        assert_eq!(trail.perspective, Mark::X);
+        assert_eq!(trail.points.last().unwrap().value, Evaluation::Win(0));
+    }
+
+    #[test]
+    fn trail_is_computed_once_per_game_not_every_frame() {
+        let mut app = App::with_lang(Lang::En);
+        app.start();
+        app.game = Record {
+            first: Side::Human,
+            names: [None, None],
+            moves: vec![0, 3, 1, 4, 2],
+        }
+        .game_at(5)
+        .unwrap();
+        // 置くアニメーションが終わって終局したところ．
+        app.placement = Some(crate::app::Placement {
+            cell: 2,
+            mark: Mark::X,
+            by: Side::Human,
+            started: std::time::Instant::now() - crate::app::PLACEMENT_ANIM,
+        });
+        app.on_tick();
+        assert_eq!(app.screen, Screen::GameOver);
+        assert_eq!(app.trail_computation_count(), 1, "computed when the game ended");
+        for _ in 0..5 {
+            render(&app, MIN_WIDTH, MIN_HEIGHT);
+        }
+        assert_eq!(app.trail_computation_count(), 1, "recomputed while drawing");
+        app.start();
+        app.game = Record {
+            first: Side::Human,
+            names: [None, None],
+            moves: vec![4, 0, 8, 6, 3, 5, 2, 7, 1],
+        }
+        .game_at(9)
+        .unwrap();
+        app.screen = Screen::GameOver;
+        render(&app, MIN_WIDTH, MIN_HEIGHT);
+        render(&app, MIN_WIDTH, MIN_HEIGHT);
+        assert_eq!(app.trail_computation_count(), 2, "a new game gets a new trail once");
+    }
+
+    #[test]
+    fn text_band_drops_the_oldest_moves_with_an_ellipsis() {
+        let segments = vec![
+            result_image::BandSegment {
+                color: PURPLE,
+                blunder: None,
+            };
+            40
+        ];
+        let points = vec![
+            TrailPoint {
+                mover: Mark::X,
+                value: Evaluation::Draw,
+                blunder: false,
+            };
+            40
+        ];
+        let line = text_band(&points, &segments, 30);
+        assert_eq!(line.width(), 30);
+        assert_eq!(line.spans[0].content, "…");
+        assert_eq!(line.spans.len(), 30);
+        let short = text_band(&points[..30], &segments[..30], 30);
+        assert_eq!(short.width(), 30);
+        assert_ne!(short.spans[0].content, "…");
+    }
+
+    #[test]
+    fn result_images_are_used_when_graphics_are_on() {
+        let mut app = record_app("x-wins.tttrec", Lang::En);
+        graphics_on(&mut app);
+        let text = result_text(&app);
+        // 画像のときは文字の帯（■）を出さない．凡例の 3 つだけが残る．
+        assert_eq!(text.matches('■').count(), 3, "{text}");
+        assert_eq!(app.result_images.borrow().build_count(), 2, "mini board and band");
+        render(&app, MIN_WIDTH, MIN_HEIGHT);
+        assert_eq!(app.result_images.borrow().build_count(), 2, "images were rebuilt without a change");
+    }
+
+    #[test]
+    #[ignore]
+    fn dump_result_fallback_screens() {
+        for lang in [Lang::En, Lang::Ja] {
+            for (name, record) in [("win", "x-wins.tttrec"), ("draw", "perfect-draw.tttrec")] {
+                let app = record_app(record, lang);
+                println!("=== {lang:?}/{name} (graphics off, 80x24) ===");
+                println!("{}", render(&app, MIN_WIDTH, MIN_HEIGHT));
+            }
+        }
     }
 
     fn baseline_screens(lang: Lang) -> [(&'static str, App); 4] {
