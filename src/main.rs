@@ -101,7 +101,9 @@ fn execute(cli: Cli) -> Result<(), String> {
                     .map_err(|error| format!("failed to write replay: {error}"))?;
                 return Ok(());
             }
-            let app = App::new_replay(record, Duration::from_millis(interval), paused, exit_on_end, lang);
+            let mut app = App::new_replay(record, Duration::from_millis(interval), paused, exit_on_end, lang);
+            // `t` でタイトルへ移って対局したときの保存先．
+            app.set_record_dir(cli.record_dir);
             run_tui(app, cli.graphics).map_err(|error| error.to_string())
         }
     }

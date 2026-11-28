@@ -32,9 +32,12 @@ If the file cannot be read or contains an error, rs-tic-tac-toe prints the probl
 | `End` / `G` | Jump to the end |
 | `+` / `-` | Faster / slower (250 ms per step) |
 | `e` | Toggle the evaluation panel |
+| `t` | Leave the replay for the title screen (from there `Enter` starts a normal game) |
 | `q` / `Esc` / `Ctrl-C` | Quit |
 
-The status bar shows whether playback is running, the move number (`k/N`) and the current interval. When playback reaches the last move, the right-hand column becomes the same result frame as at the end of a game (see [the result screen](gameplay.md#the-result-screen)): the headline names the winner or the draw, or shows "End of record" for a record that stops mid-game. The card shows only the number of moves (no session score or difficulty), and the evaluation strip is seen **from X's side**, since a record has no "you": the colour of X means X could force a win, the colour of O that O could, purple a draw. For a record that stops mid-game the last block is the value of the last position rather than a result. The keys read `←` back, `q` quit; `←` steps back one move and brings back the move log.
+The help panel at the bottom lists `g/G` for the start and end; `Home` and `End` do the same.
+
+The status bar shows whether playback is running, the move number (`k/N`) and the current interval. When playback reaches the last move, the right-hand column becomes the same result frame as at the end of a game (see [the result screen](gameplay.md#the-result-screen)): the headline names the winner or the draw, or shows "End of record" for a record that stops mid-game. The card shows only the number of moves (no session score or difficulty), and the evaluation strip is seen **from X's side**, since a record has no "you": the colour of X means X could force a win, the colour of O that O could, purple a draw. For a record that stops mid-game the last block is the value of the last position rather than a result. The keys read `←` back, `t` title, `q` quit; `←` steps back one move and brings back the move log, and `t` leaves the replay for the title screen.
 
 ### Text output
 

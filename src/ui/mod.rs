@@ -545,9 +545,10 @@ fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
             &[
                 ("Space", Msg::PlayPause.text(app.lang)),
                 ("←→", Msg::PreviousNext.text(app.lang)),
-                ("Home/End", Msg::BeginningEnd.text(app.lang)),
+                ("g/G", Msg::BeginningEnd.text(app.lang)),
                 ("+/-", Msg::Speed.text(app.lang)),
                 ("e", Msg::Evaluation.text(app.lang)),
+                ("t", Msg::Title.text(app.lang)),
                 ("q", Msg::Quit.text(app.lang)),
             ],
             3,
@@ -703,27 +704,44 @@ fn draw_result(frame: &mut Frame, app: &App, rect: Rect) {
         layout.blunders,
     );
 
-    let [(first_key, first), (second_key, second)] = if app.replay().is_some() {
-        [("←", Msg::Back.text(app.lang)), ("q", Msg::Quit.text(app.lang))]
-    } else {
-        [("Enter", Msg::NewGame.text(app.lang)), ("t", Msg::Title.text(app.lang))]
-    };
-    let one_line = Line::from(vec![
-        key(first_key),
-        Span::styled(format!(" {first}   "), fg(DIM)),
-        key(second_key),
-        Span::styled(format!(" {second}"), fg(DIM)),
-    ]);
-    // 1 行に入りきらないとき（日本語の 80×24 など）は 2 行に分けて，文言を切らない．
-    let keys = if one_line.width() <= usize::from(layout.keys.width) {
-        vec![one_line]
-    } else {
-        vec![
-            Line::from(vec![key(first_key), Span::styled(format!(" {first}"), fg(DIM))]),
-            Line::from(vec![key(second_key), Span::styled(format!(" {second}"), fg(DIM))]),
+    let items: &[(&str, &str)] = if app.replay().is_some() {
+        &[
+            ("←", Msg::Back.text(app.lang)),
+            ("t", Msg::Title.text(app.lang)),
+            ("q", Msg::Quit.text(app.lang)),
         ]
+    } else {
+        &[("Enter", Msg::NewGame.text(app.lang)), ("t", Msg::Title.text(app.lang))]
     };
+    let keys = result_key_lines(items, layout.keys.width);
     frame.render_widget(Paragraph::new(keys).alignment(Alignment::Center), layout.keys);
+}
+
+/// 結果の枠のキーの案内．1 行に入りきらないとき（日本語の 80×24 など）は，入るだけ前の行に詰めて
+/// 次の行へ折り返し，文言を切らない．
+fn result_key_lines(items: &[(&str, &str)], width: u16) -> Vec<Line<'static>> {
+    const GAP: &str = "   ";
+    let line_of = |row: &[(&str, &str)]| {
+        let mut spans = Vec::new();
+        for (index, (button, description)) in row.iter().enumerate() {
+            spans.push(key(button));
+            let gap = if index + 1 < row.len() { GAP } else { "" };
+            spans.push(Span::styled(format!(" {description}{gap}"), fg(DIM)));
+        }
+        Line::from(spans)
+    };
+    let width = usize::from(width);
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while start < items.len() {
+        let mut end = start + 1;
+        while end < items.len() && line_of(&items[start..=end]).width() <= width {
+            end += 1;
+        }
+        lines.push(line_of(&items[start..end]));
+        start = end;
+    }
+    lines
 }
 
 /// 結果のカード: 手数，セッション戦績と難しさ（通常の対局だけ）．
@@ -1070,6 +1088,7 @@ mod tests {
             for expected in [
                 if lang == Lang::En { "Alice wins" } else { "Alice の勝ち" },
                 Msg::Back.text(lang),
+                Msg::Title.text(lang),
                 Msg::Quit.text(lang),
                 if lang == Lang::En { "Moves 5" } else { "手数 5" },
             ] {
@@ -1350,6 +1369,7 @@ mod tests {
                                 legend.as_str(),
                                 blunders,
                                 Msg::Back.text(lang),
+                                Msg::Title.text(lang),
                                 Msg::Quit.text(lang),
                                 moves,
                             ],
@@ -1592,6 +1612,50 @@ mod tests {
     }
 
     #[test]
+    fn replay_help_and_result_keys_show_g_and_title_in_both_languages() {
+        for lang in [Lang::En, Lang::Ja] {
+            let mut midway = App::new_replay(replay_record(true), Duration::from_millis(1_500), true, false, lang);
+            midway.on_key(KeyEvent::from(KeyCode::Right));
+            let screen = render(&midway, MIN_WIDTH, MIN_HEIGHT);
+            let help = screen.lines().skip(usize::from(MIN_HEIGHT) - 3).collect::<Vec<_>>().join("\n");
+            for expected in [
+                "g/G",
+                Msg::BeginningEnd.text(lang),
+                Msg::Title.text(lang),
+                Msg::Quit.text(lang),
+                Msg::Evaluation.text(lang),
+            ] {
+                assert!(help.contains(expected), "{lang:?}: missing {expected:?} in help\n{help}");
+            }
+            assert!(!help.contains("Home"), "{lang:?}: {help}");
+            assert_within_width(&screen, MIN_WIDTH);
+
+            for graphics in [false, true] {
+                let mut result = App::new_replay(replay_record(true), Duration::from_millis(1_500), true, false, lang);
+                result.on_key(KeyEvent::from(KeyCode::End));
+                if graphics {
+                    graphics_on(&mut result);
+                }
+                let text = result_text(&result);
+                let compact = text.replace(' ', "");
+                for expected in [Msg::Back.text(lang), Msg::Title.text(lang), Msg::Quit.text(lang)] {
+                    assert!(
+                        compact.contains(&expected.replace(' ', "")),
+                        "{lang:?} graphics={graphics}: missing {expected:?} in\n{text}"
+                    );
+                }
+                assert!(!text.contains("Home"), "{lang:?}: {text}");
+                for line in text.lines().skip(1).take(15) {
+                    assert!(line.ends_with('║'), "{lang:?} graphics={graphics}: broken frame line {line:?}");
+                }
+                let screen = render(&result, MIN_WIDTH, MIN_HEIGHT);
+                let help = screen.lines().skip(usize::from(MIN_HEIGHT) - 3).collect::<Vec<_>>().join("\n");
+                assert!(help.contains("g/G") && help.contains(Msg::Title.text(lang)), "{lang:?}: {help}");
+            }
+        }
+    }
+
+    #[test]
     fn ui_text_dumps_match_pre_graphics_baseline() {
         let expected = [
             (
@@ -1654,6 +1718,10 @@ mod tests {
                 println!("=== {lang:?}/{name} ===");
                 println!("{}", render(&app, MIN_WIDTH, MIN_HEIGHT));
             }
+            let mut replay_result = App::new_replay(replay_record(true), Duration::from_millis(1_500), true, false, lang);
+            replay_result.on_key(KeyEvent::from(KeyCode::End));
+            println!("=== {lang:?}/replay_result ===");
+            println!("{}", render(&replay_result, MIN_WIDTH, MIN_HEIGHT));
             let mut about = App::with_lang(lang);
             about.on_key(KeyEvent::from(KeyCode::Char('a')));
             println!("=== {lang:?}/about ===");
